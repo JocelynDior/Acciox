@@ -1,0 +1,178 @@
+/* ==========================================================================
+   Acciox theme: black and white base with a pink-to-purple gradient.
+   Pages must use these tokens and never hard-coded colours.
+   Light, Dark and Default (follows the device) are switched by <html data-theme="light|dark">,
+   which context/ThemeContext.jsx sets before the first paint.
+   ========================================================================== */
+
+/* ---------- Fonts, sizes and spacing (same in every theme) ---------- */
+:root {
+  --grad: linear-gradient(135deg, #EC4899 0%, #7C3AED 100%);      /* pink -> purple, for cards, headings, icons */
+  --pink: #EC4899;
+  --purple: #7C3AED;
+
+  /* Body text uses the device's own font so it appears instantly. Grand Hotel is the company-name font. */
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif;
+  --font-brand: 'Grand Hotel', 'Brush Script MT', cursive;         /* company name in the top bar */
+
+  /* Fluid type scale: grows with the screen between 320px and 1280px wide */
+  --fs-xs: clamp(0.72rem, 0.70rem + 0.10vw, 0.78rem);
+  --fs-sm: clamp(0.80rem, 0.77rem + 0.15vw, 0.90rem);
+  --fs-md: clamp(0.95rem, 0.92rem + 0.20vw, 1.05rem);
+  --fs-lg: clamp(1.05rem, 1.00rem + 0.35vw, 1.25rem);
+  --fs-xl: clamp(1.25rem, 1.10rem + 0.70vw, 1.60rem);
+  --fs-2xl: clamp(1.50rem, 1.25rem + 1.10vw, 2.10rem);
+  --fs-3xl: clamp(1.90rem, 1.40rem + 2.00vw, 3.00rem);
+
+  /* Fluid spacing scale */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: clamp(0.6rem, 0.5rem + 0.5vw, 0.85rem);
+  --sp-4: clamp(0.85rem, 0.7rem + 0.8vw, 1.25rem);
+  --sp-5: clamp(1.1rem, 0.9rem + 1vw, 1.75rem);
+  --sp-6: clamp(1.5rem, 1.1rem + 2vw, 2.5rem);
+  --page-gutter: clamp(0.75rem, 4vw, 2rem);
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-pill: 999px;
+
+  /* Usable screen size. styles/viewport.js replaces these with the measured values before the first paint. */
+  --app-height: 100vh;
+  --app-width: 100vw;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* Height of the fixed bottom bar. The bottom bar sets this while it is on screen (0 when there is none). */
+  --bottom-bar-h: 0px;
+}
+@supports (height: 100dvh) {
+  :root { --app-height: 100dvh; }
+}
+
+/* ---------- Colour tokens ---------- */
+/* Dark is the base. Light replaces it. With no data-theme yet (before the script runs), the device decides. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;           --bg-rgb: 0, 0, 0;
+  --surface: #120d17;      --surface-rgb: 18, 13, 23;
+  --surface-2: #1d1524;    --surface-2-rgb: 29, 21, 36;
+  --border: #2f2437;
+  --border-strong: #5a4a66;
+  --fg: #ffffff;           --fg-rgb: 255, 255, 255;
+  --fg-muted: #b9b0c2;
+  --fg-subtle: #8f869a;
+  --on-fg: #000000;        /* text on top of a --fg coloured fill (buttons, selected tabs) */
+  --overlay: rgba(0, 0, 0, 0.7);
+  --tile: #7C3AED;         /* icon circle: purple */
+  --glyph: #F9A8D4;        /* icon drawing: pink */
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;           --bg-rgb: 255, 255, 255;
+  --surface: #f7f4f9;      --surface-rgb: 247, 244, 249;
+  --surface-2: #efe9f3;    --surface-2-rgb: 239, 233, 243;
+  --border: #e6dfeb;
+  --border-strong: #9a90a4;
+  --fg: #000000;           --fg-rgb: 0, 0, 0;
+  --fg-muted: #55505c;
+  --fg-subtle: #6f6877;
+  --on-fg: #ffffff;
+  --overlay: rgba(255, 255, 255, 0.75);
+  --tile: #FCE7F3;         /* icon circle: light pink */
+  --glyph: #7C3AED;        /* icon drawing: purple */
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg: #ffffff;         --bg-rgb: 255, 255, 255;
+    --surface: #f7f4f9;    --surface-rgb: 247, 244, 249;
+    --surface-2: #efe9f3;  --surface-2-rgb: 239, 233, 243;
+    --border: #e6dfeb;
+    --border-strong: #9a90a4;
+    --fg: #000000;         --fg-rgb: 0, 0, 0;
+    --fg-muted: #55505c;
+    --fg-subtle: #6f6877;
+    --on-fg: #ffffff;
+    --overlay: rgba(255, 255, 255, 0.75);
+    --tile: #FCE7F3;
+    --glyph: #7C3AED;
+  }
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+/* Phones: nothing should push the page wider than the screen, and media never overflows */
+html, body { max-width: 100%; overflow-x: hidden; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  min-height: var(--app-height);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.5;
+  text-align: start;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+img, video, svg { max-width: 100%; }
+h1, h2, h3, h4, h5, h6 { overflow-wrap: anywhere; }
+input, select, textarea, button { font: inherit; color: inherit; }
+::placeholder { color: var(--fg-subtle); opacity: 1; }
+::selection { background: var(--fg); color: var(--bg); }
+
+/* Keyboard users get a clear focus ring everywhere */
+:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+
+/* ---------- Gradient helpers ---------- */
+/* Card with a pink-to-purple border */
+.card-grad {
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--grad) border-box;
+}
+/* Heading or text filled with the gradient */
+.text-grad {
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---------- Motion ---------- */
+/* Loading placeholders */
+@keyframes sk-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.sk {
+  background: linear-gradient(90deg, rgba(var(--fg-rgb), 0.06) 25%, rgba(var(--fg-rgb), 0.14) 50%, rgba(var(--fg-rgb), 0.06) 75%);
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Spinner (components/shared/LoadingScreen.jsx) */
+@keyframes acciox-spin { to { transform: rotate(360deg); } }
+
+/* Short fade when moving between pages */
+@keyframes page-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.page-fade { animation: page-fade-in 0.22s ease-out; }
+
+/* Same hover and press feel on every card and button */
+.glass { transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+@media (hover: hover) {
+  .glass:hover { transform: translateY(-2px); }
+}
+button { transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease; }
+button:not(:disabled):active { transform: scale(0.98); }
+
+/* People who ask their device for less motion get none */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
