@@ -76,7 +76,7 @@ export default function BottomBar() {
               }}
             >
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <Icon name={item.icon} size="1.55rem" />
+                <Icon set="features" name={item.icon} size="1.55rem" />
                 {locked && <Icon name="lock" size="0.7rem" style={{ position: 'absolute', insetInlineEnd: '-0.4rem', bottom: '-0.15rem' }} />}
                 {badge > 0 && (
                   <span
