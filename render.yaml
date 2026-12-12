@@ -1,0 +1,50 @@
+# render.yaml (Phase 4, ONCE)
+# Render settings as code (optional blueprint). You can also set all of this by hand in the Render
+# dashboard. NO secret values live in this file: every "sync: false" variable is typed into Render.
+services:
+  - type: web
+    name: acciox-api
+    runtime: node
+    plan: free
+    branch: main
+    # Root Directory stays empty so the server can import ../shared/*.js
+    buildCommand: npm --prefix api install
+    startCommand: node api/server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+
+      # Secrets (type the values in Render)
+      - key: ADMIN_KEY
+        sync: false
+      - key: ENCRYPTION_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+      # Website addresses (your Vercel address, comma separated for ALLOWED_ORIGINS)
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: APP_URL
+        sync: false
+
+      # Not secret
+      - key: AI_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: QBO_ENV
+        value: sandbox
+
+      # Added later in Render by hand: XERO_CLIENT_ID, XERO_CLIENT_SECRET, QBO_CLIENT_ID,
+      # QBO_CLIENT_SECRET (Phase 11) and AI_BASE_URL, AI_API_KEY, AI_MODEL (open-source AI, later)
