@@ -1,176 +1,171 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase';
+// src/context/AuthContext.jsx (Phase 5, REWRITE)
+// Who is signed in, across the whole app. Replaces Firebase with Supabase.
+//   const { session, user, profile, role, status, isApproved, isStaff, isAdmin, loading, blocked,
+//           signOut, refreshProfile } = useAuth()
+// profile = { id, name, username, email, role, status, avatar_key, avatar_url, preferred_language, preferred_theme }
+// isApproved = status === 'active'      blocked = status === 'suspended'
+// Keeps the 30-minute inactivity sign-out from the old version (activity in ANY open tab counts).
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { supabase } from '../supabase/client'
+import { getProfile, logout } from '../supabase/authHelpers'
+import { STAFF_ROLES } from '../../shared/roles'
+import { useTheme } from './ThemeContext'
+import { useI18n } from '../i18n'
 
-const AuthContext = createContext(null);
+const AuthContext = createContext(null)
 
-const SESSION_TIMEOUT = 30 * 60 * 1000;
+const SESSION_TIMEOUT = 30 * 60 * 1000 // 30 minutes without activity
+const ACTIVITY_KEY = 'acciox_last_activity' // shared by every tab on this device
+const ACTIVITY_EVENTS = ['mousemove', 'keydown', 'scroll', 'click', 'touchstart']
+
+const read = (key) => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+const write = (key, value) => {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* ignore */
+  }
+}
 
 export function AuthProvider({ children }) {
-  const [currentUser, setCurrentUser] = useState(null);
-  const [userRole, setUserRole] = useState(null);
-  const [userStatus, setUserStatus] = useState(null);
-  const [companyId, setCompanyId] = useState(null);
-  const [agentRole, setAgentRole] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { setTheme } = useTheme()
+  const { setLang } = useI18n()
+  const [session, setSession] = useState(null)
+  const [profile, setProfile] = useState(null)
+  const [profileUserId, setProfileUserId] = useState(null) // which user the profile belongs to
+  const [profileFailed, setProfileFailed] = useState(false) // signed in, but the profile could not be loaded
+  const [initializing, setInitializing] = useState(true) // true until the first session check is done
+  const latest = useRef(0)
+  const appliedFor = useRef(null)
 
-  const timeoutRef = useRef(null);
-  const lastActivityRef = useRef(Date.now());
-  const broadcastChannelRef = useRef(null);
-
-  const fetchUserData = useCallback(async (user) => {
-    if (!user) return null;
-    try {
-      const userDoc = await getDoc(doc(db, 'users', user.uid));
-      if (userDoc.exists()) {
-        const data = userDoc.data();
-        return {
-          role: data.role || null,
-          status: data.status || 'unverified',
-          companyId: data.companyId || null,
-          agentRole: data.agentRole || null,
-        };
+  const loadProfile = useCallback(
+    async (sess) => {
+      const run = ++latest.current
+      if (!sess) {
+        setProfile(null)
+        setProfileUserId(null)
+        setProfileFailed(false)
+        appliedFor.current = null
+        setInitializing(false)
+        return
       }
-      return null;
-    } catch (error) {
-      console.error('Error fetching user data:', error);
-      return null;
-    }
-  }, []);
-
-  // BroadcastChannel for cross-tab state sync
-  useEffect(() => {
-    const channel = new BroadcastChannel('acciox_auth');
-    broadcastChannelRef.current = channel;
-
-    channel.onmessage = (event) => {
-      const { type, payload } = event.data;
-      if (type === 'AUTH_STATE_UPDATE') {
-        setCurrentUser(payload.currentUser);
-        setUserRole(payload.userRole);
-        setUserStatus(payload.userStatus);
-        setCompanyId(payload.companyId);
-        setAgentRole(payload.agentRole);
-        setLoading(payload.loading);
-        lastActivityRef.current = Date.now();
-      }
-    };
-
-    return () => {
-      channel.close();
-    };
-  }, []);
-
-  // Broadcast state changes to other tabs
-  const broadcastState = useCallback(() => {
-    if (broadcastChannelRef.current) {
-      broadcastChannelRef.current.postMessage({
-        type: 'AUTH_STATE_UPDATE',
-        payload: {
-          currentUser,
-          userRole,
-          userStatus,
-          companyId,
-          agentRole,
-          loading,
-        },
-      });
-    }
-  }, [currentUser, userRole, userStatus, companyId, agentRole, loading]);
-
-  // Broadcast whenever auth state changes
-  useEffect(() => {
-    broadcastState();
-  }, [broadcastState]);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        setCurrentUser(user);
-        const userData = await fetchUserData(user);
-        if (userData) {
-          setUserRole(userData.role);
-          setUserStatus(userData.status);
-          setCompanyId(userData.companyId);
-          setAgentRole(userData.agentRole);
-        } else {
-          // Could not fetch user data, sign out
-          await signOut(auth);
-          setCurrentUser(null);
-          setUserRole(null);
-          setUserStatus(null);
-          setCompanyId(null);
-          setAgentRole(null);
+      try {
+        const p = await getProfile(sess.user.id)
+        if (run !== latest.current) return
+        if (!p) {
+          // A login with no profile row cannot be used, so end it
+          await logout()
+          return
         }
-      } else {
-        setCurrentUser(null);
-        setUserRole(null);
-        setUserStatus(null);
-        setCompanyId(null);
-        setAgentRole(null);
+        setProfile(p)
+        setProfileUserId(sess.user.id)
+        setProfileFailed(false)
+        // A new device has no saved choice yet, so the one saved on the account is applied once per sign-in
+        if (appliedFor.current !== sess.user.id) {
+          appliedFor.current = sess.user.id
+          if (read('acciox_theme') === null && (p.preferred_theme === 'light' || p.preferred_theme === 'dark')) setTheme(p.preferred_theme)
+          if (read('acciox_language') === null && p.preferred_language === 'es') setLang('es')
+        }
+      } catch (err) {
+        if (run !== latest.current) return
+        console.error('Could not load the profile:', err)
+        setProfile(null)
+        setProfileUserId(sess.user.id)
+        setProfileFailed(true)
       }
-      setLoading(false);
-      lastActivityRef.current = Date.now();
-    });
+      setInitializing(false)
+    },
+    [setTheme, setLang],
+  )
 
-    return () => unsubscribe();
-  }, [fetchUserData]);
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event, sess) => {
+      setSession(sess)
+      if (event === 'TOKEN_REFRESHED') return // same person, nothing to reload
+      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') write(ACTIVITY_KEY, String(Date.now()))
+      // Deferred on purpose: calling Supabase inside this callback can deadlock
+      setTimeout(() => loadProfile(sess), 0)
+    })
+    return () => data.subscription.unsubscribe()
+  }, [loadProfile])
 
-  const logout = useCallback(async () => {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.error('Logout error:', error);
-      throw error;
+  const refreshProfile = useCallback(() => (session ? loadProfile(session) : Promise.resolve()), [session, loadProfile])
+
+  const signOut = useCallback(() => logout(), [])
+
+  // 30-minute inactivity sign-out. The last activity is stored on the device, so work in another tab counts.
+  const signedIn = Boolean(session)
+  useEffect(() => {
+    if (!signedIn) return undefined
+    let lastWrite = 0
+    const onActivity = () => {
+      const now = Date.now()
+      if (now - lastWrite > 10000) {
+        lastWrite = now
+        write(ACTIVITY_KEY, String(now))
+      }
     }
-  }, []);
-
-  const resetTimer = useCallback(() => {
-    lastActivityRef.current = Date.now();
-  }, []);
-
-  useEffect(() => {
-    const events = ['mousemove', 'keydown', 'scroll', 'click', 'touchstart'];
-    events.forEach((event) => window.addEventListener(event, resetTimer));
+    const check = () => {
+      const last = Number(read(ACTIVITY_KEY)) || Date.now()
+      if (Date.now() - last > SESSION_TIMEOUT) logout().catch(console.error)
+    }
+    ACTIVITY_EVENTS.forEach((e) => window.addEventListener(e, onActivity, { passive: true }))
+    document.addEventListener('visibilitychange', check) // timers pause while a laptop sleeps, so check on return
+    const interval = setInterval(check, 30000)
     return () => {
-      events.forEach((event) => window.removeEventListener(event, resetTimer));
-    };
-  }, [resetTimer]);
+      ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, onActivity))
+      document.removeEventListener('visibilitychange', check)
+      clearInterval(interval)
+    }
+  }, [signedIn])
 
+  // A person waiting for approval sees it arrive when they come back to the tab
+  const waiting = profile?.status === 'pending'
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (currentUser && Date.now() - lastActivityRef.current > SESSION_TIMEOUT) {
-        signOut(auth).catch(console.error);
-      }
-    }, 1000);
+    if (!waiting) return undefined
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshProfile()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [waiting, refreshProfile])
 
-    return () => clearInterval(interval);
-  }, [currentUser]);
+  // Loading = the first check is not done, OR signed in but the profile has not arrived yet
+  const loading = initializing || (Boolean(session) && profileUserId !== session.user.id)
 
-  const value = {
-    currentUser,
-    userRole,
-    userStatus,
-    loading,
-    companyId,
-    agentRole,
-    logout,
-  };
+  const value = useMemo(() => {
+    const role = profile?.role ?? null
+    const status = profile?.status ?? null
+    return {
+      session,
+      user: session?.user ?? null,
+      profile,
+      role,
+      status,
+      isApproved: status === 'active',
+      isStaff: STAFF_ROLES.includes(role),
+      isAdmin: role === 'admin',
+      loading,
+      blocked: status === 'suspended', // an admin has suspended this account
+      profileFailed,
+      signOut,
+      refreshProfile,
+    }
+  }, [session, profile, loading, profileFailed, signOut, refreshProfile])
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>')
+  return ctx
 }
 
-export default AuthContext;
+export default AuthContext
