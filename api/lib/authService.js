@@ -1,0 +1,118 @@
+// api/lib/authService.js (Phase 8, ONCE)
+// The rules for signing in and creating accounts. routes/auth.js only checks the shape of the request and calls these.
+//   loginWithPassword({ identifier, password, adminKey, role })   two doors that never mix (see below)
+//   registerClient({ email, username, password, name })           always role client, status pending
+//   registerStaff({ email, username, password, name, role, adminKey })   needs the Admin key, status pending
+// Every failure to sign in returns the SAME answer (FAIL), so nobody can probe which emails, usernames or keys exist.
+// Sign-up can never choose a status: the account always starts as "pending" until an admin approves it.
+import { checkAdminKey } from './adminKey.js'
+import { createAnonClient, supabaseAdmin } from './supabaseAdmin.js'
+import { writeAudit } from './audit.js'
+import { STAFF_ROLES } from '../../shared/roles.js'
+
+export const FAIL = Object.freeze({ status: 401, error: 'Incorrect details' })
+const SUSPENDED = Object.freeze({ status: 403, error: 'This account is suspended' })
+const CANNOT_CREATE = Object.freeze({ status: 400, error: 'We could not create the account' })
+const USERNAME_TAKEN = Object.freeze({ status: 409, error: 'That username is taken' })
+const TOO_MANY = Object.freeze({ status: 429, error: 'Too many attempts, please try again later' })
+
+// The same rules the website checks (ClientRegisterForm.jsx)
+export const PASSWORD_MIN = 8
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+export const USERNAME_RE = /^[a-zA-Z0-9_.]{3,30}$/
+
+const PROFILE_COLUMNS = 'id, name, email, username, role, status, avatar_key, avatar_url, preferred_language, preferred_theme'
+
+export async function getProfile(userId) {
+  const { data } = await supabaseAdmin.from('profiles').select(PROFILE_COLUMNS).eq('id', userId).maybeSingle()
+  return data ?? null
+}
+
+// An email stays an email; anything else is a username and is turned into its email. null = no such person.
+// Usernames are stored in lower case, so lookups are not case sensitive.
+export async function resolveEmail(identifier) {
+  const value = String(identifier ?? '').trim()
+  if (!value) return null
+  if (value.includes('@')) return value.toLowerCase()
+  const { data } = await supabaseAdmin.from('profiles').select('email').eq('username', value.toLowerCase()).maybeSingle()
+  return data?.email ?? null
+}
+
+// Two doors that never mix:
+//   client door (no adminKey)   only client accounts get in
+//   staff door  (adminKey)      the key is needed EVERY time, and only admin / accountant / bookkeeper accounts get in,
+//                               and the role chosen on the form must match the account
+export async function loginWithPassword({ identifier, password, adminKey, role }) {
+  const staffDoor = adminKey !== undefined
+  if (staffDoor && !checkAdminKey(adminKey)) return FAIL
+
+  const email = await resolveEmail(identifier)
+  if (!email || typeof password !== 'string' || !password) return FAIL
+
+  const anon = createAnonClient()
+  const { data, error } = await anon.auth.signInWithPassword({ email, password })
+  if (error || !data?.session || !data?.user) return error?.status === 429 ? TOO_MANY : FAIL
+
+  const profile = await getProfile(data.user.id)
+  if (!profile) return FAIL
+  if (staffDoor !== STAFF_ROLES.includes(profile.role)) return FAIL // clients cannot use the staff door and the other way round
+  if (staffDoor && role !== profile.role) return FAIL
+  if (profile.status === 'suspended') return SUSPENDED
+
+  if (staffDoor) await writeAudit(profile.id, 'auth.staff_login', 'profiles', profile.id, { role: profile.role })
+  return { session: data.session, profile } // pending accounts DO get a session (they may chat and use the AI)
+}
+
+// Creates the sign-in, then writes the profile with the status forced to "pending".
+async function createAccount({ email, username, password, name, role }) {
+  const cleanEmail = String(email).trim().toLowerCase()
+  const cleanUsername = username ? String(username).trim().toLowerCase() : null
+  const cleanName = (name && String(name).trim()) || cleanEmail.split('@')[0]
+
+  if (cleanUsername) {
+    const { data: taken } = await supabaseAdmin.from('profiles').select('id').eq('username', cleanUsername).maybeSingle()
+    if (taken) return USERNAME_TAKEN
+  }
+
+  const anon = createAnonClient()
+  const { data, error } = await anon.auth.signUp({
+    email: cleanEmail,
+    password,
+    options: { data: { name: cleanName, username: cleanUsername } },
+  })
+  if (error) return error.status === 429 ? TOO_MANY : CANNOT_CREATE // "already registered" gets the same words as any other problem
+  if (!data?.user) return CANNOT_CREATE
+
+  // Confirm-email switched on in Supabase: the person must click the link first, so there is no session yet.
+  if (!data.session) {
+    if (!data.user.identities || data.user.identities.length === 0) return { status: 202, confirmEmail: true } // address already in use: say nothing different
+    return { status: 202, confirmEmail: true }
+  }
+
+  const { data: profile, error: profileError } = await supabaseAdmin
+    .from('profiles')
+    .upsert({ id: data.user.id, email: cleanEmail, name: cleanName, username: cleanUsername, role, status: 'pending' }, { onConflict: 'id' })
+    .select(PROFILE_COLUMNS)
+    .single()
+
+  if (profileError) {
+    // Undo the half-made account so the email can be used again
+    await supabaseAdmin.auth.admin.deleteUser(data.user.id).catch(() => {})
+    return profileError.code === '23505' ? USERNAME_TAKEN : CANNOT_CREATE
+  }
+
+  return { status: 201, session: data.session, profile }
+}
+
+export async function registerClient({ email, username, password, name }) {
+  const result = await createAccount({ email, username, password, name, role: 'client' })
+  if (result.status === 201) await writeAudit(result.profile.id, 'auth.register_client', 'profiles', result.profile.id)
+  return result
+}
+
+export async function registerStaff({ email, username, password, name, role, adminKey }) {
+  if (!checkAdminKey(adminKey) || !STAFF_ROLES.includes(role)) return FAIL
+  const result = await createAccount({ email, username, password, name, role })
+  if (result.status === 201) await writeAudit(result.profile.id, 'auth.register_staff', 'profiles', result.profile.id, { role })
+  return result
+}
