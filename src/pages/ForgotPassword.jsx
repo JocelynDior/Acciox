@@ -1,277 +1,161 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { sendPasswordResetEmail } from 'firebase/auth';
-import { auth } from '../firebase';
-import { Link } from 'react-router-dom';
-import { toast } from 'react-hot-toast';
+// src/pages/ForgotPassword.jsx (Phase 8, REWRITTEN once)
+// Two steps on one page:
+//   1. Ask for a reset link by email. The answer is always the same, so nobody can find out which emails have accounts.
+//   2. The link in the email brings the person back here; the page then shows the "choose a new password" form.
+// After the new password is saved the person is signed out and sent to the normal login. Staff still need their Admin key there.
+// Supabase must list this page's address under Authentication > URL Configuration > Redirect URLs.
+import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { supabase } from '../supabase/client'
+import { useT } from '../i18n'
+import AuthLayout from '../components/auth/AuthLayout'
+import Button from '../components/shared/Button'
+import FormField from '../components/shared/FormField'
+import { PASSWORD_MIN } from '../components/auth/ClientRegisterForm'
+import { ui } from '../styles/ui'
 
-// ---- Inline Styles ----
-const pageStyle = {
-  background: 'transparent',
-  minHeight: '100vh',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '20px',
-  fontFamily: "'Inter', system-ui, sans-serif",
-};
+const linkStyle = { color: 'var(--fg)', fontWeight: 600, textDecoration: 'underline' }
 
-const cardStyle = {
-  background: 'rgba(255,255,255,0.08)',
-  backdropFilter: 'blur(20px)',
-  WebkitBackdropFilter: 'blur(20px)',
-  border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 20,
-  padding: '40px 32px',
-  maxWidth: 420,
-  width: '100%',
-  color: '#fff',
-  boxShadow: '0 20px 50px rgba(0,0,0,0.4)',
-  animation: 'fadeIn 0.7s ease forwards', // global fadeIn
-  textAlign: 'center',
-};
-
-const logoStyle = {
-  background: 'linear-gradient(to right, #c026d3, #e879f9)',
-  WebkitBackgroundClip: 'text',
-  WebkitTextFillColor: 'transparent',
-  backgroundClip: 'text',
-  fontSize: '2.2rem',
-  fontWeight: 800,
-  marginBottom: 8,
-};
-
-const subtitleStyle = {
-  color: 'rgba(255,255,255,0.6)',
-  fontSize: '0.9rem',
-  marginBottom: 28,
-};
-
-const iconCircle = {
-  width: 64,
-  height: 64,
-  borderRadius: '50%',
-  background: 'linear-gradient(135deg, #7e22ce, #c026d3)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  margin: '0 auto 24px',
-  fontSize: '1.8rem',
-};
-
-const inputContainerStyle = {
-  position: 'relative',
-  marginBottom: 20,
-};
-
-const iconStyle = {
-  position: 'absolute',
-  left: 14,
-  top: '50%',
-  transform: 'translateY(-50%)',
-  color: 'rgba(255,255,255,0.5)',
-  fontSize: '1rem',
-};
-
-const inputStyle = {
-  width: '100%',
-  padding: '14px 14px 14px 42px',
-  background: 'rgba(255,255,255,0.07)',
-  border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 12,
-  color: '#fff',
-  fontSize: '0.95rem',
-  outline: 'none',
-  transition: 'border 0.2s',
-  boxSizing: 'border-box',
-  textAlign: 'left',
-};
-
-const btnStyle = {
-  width: '100%',
-  padding: '14px',
-  background: 'linear-gradient(135deg, #7e22ce, #c026d3)',
-  border: 'none',
-  borderRadius: 12,
-  color: '#fff',
-  fontWeight: 600,
-  fontSize: '1rem',
-  cursor: 'pointer',
-  transition: 'all 0.2s',
-  boxShadow: '0 4px 15px rgba(192,38,211,0.3)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: 8,
-  marginTop: 8,
-};
-
-const btnDisabledStyle = {
-  ...btnStyle,
-  opacity: 0.6,
-  cursor: 'not-allowed',
-  boxShadow: 'none',
-};
-
-const linkText = {
-  color: '#e879f9',
-  textDecoration: 'none',
-  fontSize: '0.9rem',
-  display: 'inline-block',
-  marginTop: 20,
-};
-
-const spinnerStyle = {
-  width: 18,
-  height: 18,
-  borderRadius: '50%',
-  border: '2px solid rgba(255,255,255,0.3)',
-  borderTopColor: '#fff',
-  animation: 'spin 0.7s linear infinite', // global spin
-};
-
-const successCheckStyle = {
-  width: 64,
-  height: 64,
-  borderRadius: '50%',
-  background: 'linear-gradient(135deg, #22c55e, #16a34a)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  margin: '0 auto 24px',
-  fontSize: '2rem',
-};
-
-const sentMessageStyle = {
-  color: 'rgba(255,255,255,0.8)',
-  fontSize: '0.9rem',
-  marginBottom: 24,
-  lineHeight: 1.6,
-};
+// The reset email link comes back with details in the address, either as a recovery token or as an error
+const hashParams = () => new URLSearchParams(window.location.hash.replace(/^#/, ''))
+const arrivedFromEmail = () => hashParams().get('type') === 'recovery'
+const linkWasBad = () => Boolean(hashParams().get('error') || new URLSearchParams(window.location.search).get('error'))
 
 export default function ForgotPassword() {
-  const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [resendCooldown, setResendCooldown] = useState(0);
-  const timerRef = useRef(null);
+  const t = useT()
+  // 'ask' = enter email, 'sent' = link on its way, 'reset' = choose a new password, 'done' = all finished
+  const [step, setStep] = useState(() => (arrivedFromEmail() ? 'reset' : 'ask'))
+  const [badLink, setBadLink] = useState(linkWasBad)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
+  // Supabase announces the recovery by itself once it has read the link
   useEffect(() => {
-    return () => clearInterval(timerRef.current);
-  }, []);
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setStep('reset')
+    })
+    return () => data.subscription.unsubscribe()
+  }, [])
 
-  // Countdown timer for resend
-  useEffect(() => {
-    if (resendCooldown > 0) {
-      timerRef.current = setInterval(() => {
-        setResendCooldown((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+  const sendLink = async (e) => {
+    e.preventDefault()
+    if (busy) return
+    setError('')
+    setBadLink(false)
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError(t('auth.err_email'))
+      return
     }
-    return () => clearInterval(timerRef.current);
-  }, [resendCooldown]);
-
-  const handleSendReset = async (e) => {
-    e.preventDefault();
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) {
-      toast.error('Please enter your email address.');
-      return;
-    }
-    // Basic email format check
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      toast.error('Please enter a valid email address.');
-      return;
-    }
-
-    setLoading(true);
+    setBusy(true)
     try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
-      toast.success('Reset link sent! Check your inbox.');
-      setSent(true);
-      setResendCooldown(60); // 60 seconds cooldown for resend
-    } catch (error) {
-      if (error.code === 'auth/user-not-found') {
-        toast.error('No account found with that email.');
-      } else {
-        toast.error('Failed to send reset email. Please try again.');
-      }
+      const { error: sendError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/forgot-password`,
+      })
+      if (sendError) console.warn('Reset link request failed:', sendError.message)
+    } catch (err) {
+      console.warn('Reset link request failed:', err)
     } finally {
-      setLoading(false);
+      setBusy(false)
+      setStep('sent') // the same answer whatever happened
     }
-  };
+  }
 
-  const handleResend = async () => {
-    if (resendCooldown > 0) return;
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail) return;
-
-    setLoading(true);
+  const saveNewPassword = async (e) => {
+    e.preventDefault()
+    if (busy) return
+    setError('')
+    if (password.length < PASSWORD_MIN) {
+      setError(t('auth.err_password'))
+      return
+    }
+    if (password !== confirm) {
+      setError(t('auth.err_password_match'))
+      return
+    }
+    setBusy(true)
     try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
-      toast.success('Reset link resent!');
-      setResendCooldown(60);
+      const { error: updateError } = await supabase.auth.updateUser({ password })
+      if (updateError) throw updateError
+      await supabase.auth.signOut()
+      setStep('done')
     } catch {
-      toast.error('Could not resend. Please try again later.');
+      setBadLink(true)
+      setStep('ask')
     } finally {
-      setLoading(false);
+      setBusy(false)
     }
-  };
+  }
+
+  const backToLogin = (
+    <Link to="/login" style={linkStyle}>
+      {t('auth.back_to_login')}
+    </Link>
+  )
+
+  if (step === 'reset') {
+    return (
+      <AuthLayout title={t('auth.new_password_title')} footer={backToLogin}>
+        <form onSubmit={saveNewPassword} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+          <FormField label={t('auth.new_password')} hint={t('auth.password_hint', { n: PASSWORD_MIN })} required>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" style={ui.input} />
+          </FormField>
+          <FormField label={t('auth.confirm_password')} error={error} required>
+            <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" style={ui.input} />
+          </FormField>
+          <Button type="submit" loading={busy} fullWidth>
+            {t('auth.update_password')}
+          </Button>
+        </form>
+      </AuthLayout>
+    )
+  }
+
+  if (step === 'done') {
+    return (
+      <AuthLayout title={t('auth.forgot_title')} footer={backToLogin}>
+        <p role="status" style={{ margin: 0, textAlign: 'center' }}>
+          {t('auth.password_updated')}
+        </p>
+      </AuthLayout>
+    )
+  }
+
+  if (step === 'sent') {
+    return (
+      <AuthLayout title={t('auth.forgot_title')} footer={backToLogin}>
+        <p role="status" style={{ margin: 0, textAlign: 'center' }}>
+          {t('auth.link_sent')}
+        </p>
+      </AuthLayout>
+    )
+  }
 
   return (
-    <div style={pageStyle}>
-      <div style={cardStyle}>
-        <h1 style={logoStyle}>Acciox</h1>
-        {!sent ? (
-          <>
-            <p style={subtitleStyle}>Reset Your Password</p>
-            <div style={iconCircle}>🔒</div>
-            <p style={{ color: 'rgba(255,255,255,0.7)', marginBottom: 24, fontSize: '0.9rem' }}>
-              Enter your email address and we'll send you a reset link.
-            </p>
-            <form onSubmit={handleSendReset}>
-              <div style={inputContainerStyle}>
-                <span style={iconStyle}>✉️</span>
-                <input
-                  type="email"
-                  placeholder="Email address"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  style={inputStyle}
-                  disabled={loading}
-                  autoComplete="email"
-                />
-              </div>
-              <button type="submit" style={loading ? btnDisabledStyle : btnStyle} disabled={loading}>
-                {loading ? <div style={spinnerStyle} /> : null}
-                {loading ? 'Sending…' : 'Send Reset Link'}
-              </button>
-            </form>
-            <Link to="/login" style={linkText}>Back to Login</Link>
-          </>
-        ) : (
-          <>
-            <p style={subtitleStyle}>Check Your Email</p>
-            <div style={successCheckStyle}>✅</div>
-            <p style={sentMessageStyle}>
-              We sent a password reset link to <strong>{email.trim().toLowerCase()}</strong>.<br />
-              Check your inbox and spam folder.
-            </p>
-            <button
-              onClick={handleResend}
-              style={resendCooldown > 0 || loading ? btnDisabledStyle : btnStyle}
-              disabled={resendCooldown > 0 || loading}
-            >
-              {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Email'}
-            </button>
-            <Link to="/login" style={linkText}>Back to Login</Link>
-          </>
+    <AuthLayout title={t('auth.forgot_title')} subtitle={t('auth.forgot_subtitle')} footer={backToLogin}>
+      <form onSubmit={sendLink} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+        {badLink && (
+          <div role="alert" style={ui.errorText}>
+            {t('auth.reset_link_invalid')}
+          </div>
         )}
-      </div>
-    </div>
-  );
+        <FormField label={t('auth.email')} error={error} required>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            autoCapitalize="off"
+            spellCheck={false}
+            style={ui.input}
+          />
+        </FormField>
+        <Button type="submit" loading={busy} fullWidth>
+          {t('auth.send_link')}
+        </Button>
+      </form>
+    </AuthLayout>
+  )
 }
