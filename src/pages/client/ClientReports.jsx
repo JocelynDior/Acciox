@@ -1,112 +1,104 @@
-import React, { useState, useEffect } from 'react';
-import { db, collection, onSnapshot, query, where } from '../../firebase';
-import { useAuth } from '../../context/AuthContext';
-import { RevenueLineChart, ExpensePieChart } from '../../components/ReportCharts';
-import Navbar from '../../components/Navbar';
-import Sidebar from '../../components/Sidebar';
-import { FiEye, FiDownload, FiFileText } from 'react-icons/fi';
-import { toast } from 'react-hot-toast';
+// src/pages/client/ClientReports.jsx (Phase 9, REWRITTEN once)
+// The financial reports an accountant has finished and approved for the client's company. Read only.
+// Data: GET /api/client/reports?companyId=  (the server only sends reports that were applied, for companies shared with this client).
+import React, { useState } from 'react'
+import { useCompanies } from '../../context/CompanyContext'
+import { useApiData } from '../../hooks/useApiData'
+import { useI18n } from '../../i18n'
+import PageShell from '../../components/layout/PageShell'
+import Button from '../../components/shared/Button'
+import Card from '../../components/shared/Card'
+import EmptyState from '../../components/shared/EmptyState'
+import Skeleton from '../../components/shared/Skeleton'
+import { ui } from '../../styles/ui'
 
-const pageWrapper = {
-  background: 'transparent',
-  minHeight: '100vh', display: 'flex',
-};
-const mainContent = { marginLeft: 260, paddingTop: 80, padding: '80px 24px 40px', flex: 1 };
-const mobileMain = { ...mainContent, marginLeft: 0 };
-const card = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  border: '1px solid rgba(255,255,255,0.15)', borderRadius: 16, padding: 20, color: '#fff',
-};
+// "net_profit" -> "Net profit"
+const humanize = (key) => {
+  const s = String(key).replace(/[_-]+/g, ' ').trim()
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// Shows whatever the report holds, read only: numbers, text, lists and nested groups
+function DataView({ value, lang, depth = 0 }) {
+  if (value == null) return <span>–</span>
+  if (typeof value === 'number') return <span>{value.toLocaleString(lang)}</span>
+  if (typeof value === 'boolean') return <span>{value ? '✓' : '–'}</span>
+  if (typeof value !== 'object') return <span style={{ overflowWrap: 'anywhere' }}>{String(value)}</span>
+
+  const entries = Array.isArray(value) ? value.map((v, i) => [i + 1, v]) : Object.entries(value)
+  if (entries.length === 0) return <span>–</span>
+  return (
+    <dl style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', paddingInlineStart: depth ? 'var(--sp-3)' : 0 }}>
+      {entries.map(([k, v]) => {
+        const simple = v == null || typeof v !== 'object'
+        return (
+          <div key={k} style={simple ? { display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-3)', flexWrap: 'wrap' } : undefined}>
+            <dt style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-sm)', fontWeight: simple ? 400 : 700 }}>{Array.isArray(value) ? `#${k}` : humanize(k)}</dt>
+            <dd style={{ margin: 0, fontWeight: simple ? 600 : 400, minWidth: 0 }}>
+              <DataView value={v} lang={lang} depth={depth + 1} />
+            </dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
 
 export default function ClientReports() {
-  const { companyId } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [transactions, setTransactions] = useState([]);
-  const [activeTab, setActiveTab] = useState('pnl');
-  const [isDesktop, setIsDesktop] = useState(window.innerWidth > 768);
-
-  useEffect(() => {
-    const handleResize = () => setIsDesktop(window.innerWidth > 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  useEffect(() => {
-    if (!companyId) return;
-    const q = query(collection(db, 'transactions'), where('companyId', '==', companyId));
-    const unsub = onSnapshot(q, snap => setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
-    return () => unsub();
-  }, [companyId]);
-
-  const exportCSV = () => {
-    const rows = [['Date', 'Description', 'Amount', 'Type', 'Category', 'Status']];
-    transactions.forEach(tx => rows.push([tx.date || '', tx.description, tx.amount, tx.type, tx.category, tx.status]));
-    const csvContent = rows.map(r => r.join(',')).join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'transactions.csv'; a.click();
-  };
-
-  const revenue = transactions.filter(t => t.type === 'income').reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-  const expenses = transactions.filter(t => t.type === 'expense').reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-
-  const monthlyData = [];
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
-  months.forEach((m, i) => monthlyData.push({ month: m, revenue: i === new Date().getMonth() ? revenue : Math.floor(Math.random() * 5000), expenses: i === new Date().getMonth() ? expenses : Math.floor(Math.random() * 3000) }));
-
-  const categoryData = {};
-  transactions.filter(t => t.type === 'expense').forEach(t => {
-    const cat = t.category || 'Other';
-    categoryData[cat] = (categoryData[cat] || 0) + parseFloat(t.amount || 0);
-  });
-  const pieData = Object.entries(categoryData).map(([name, value]) => ({ name, value }));
+  const { t, lang } = useI18n()
+  const { companies, activeCompany, setActiveCompanyId } = useCompanies()
+  const { data, loading, error } = useApiData(activeCompany ? `/api/client/reports?companyId=${activeCompany.id}` : null)
+  const [openId, setOpenId] = useState(null)
+  const reports = data || []
+  const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'medium' })
 
   return (
-    <>
-      <Navbar onMenuClick={() => setSidebarOpen(prev => !prev)} />
-      <div style={pageWrapper}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main style={isDesktop ? mainContent : mobileMain}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 24 }}>
-            <h1 style={{ color: '#fff' }}>Financial Reports <span style={{ fontSize: '0.8rem', background: 'rgba(255,255,255,0.1)', borderRadius: 20, padding: '2px 12px' }}>👁️ View Only</span></h1>
-            <div style={{ display: 'flex', gap: 12 }}>
-              <button onClick={exportCSV} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 12, color: '#fff', padding: '8px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><FiDownload /> Export CSV</button>
-              <button onClick={() => toast('PDF export coming soon')} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 12, color: '#fff', padding: '8px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}><FiFileText /> Export PDF</button>
-            </div>
-          </div>
+    <PageShell title={t('client.reports_title')} backTo="/client" companyScoped>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+        {companies.length > 1 && (
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+            <span style={ui.label}>{t('common.company')}</span>
+            <select value={activeCompany?.id || ''} onChange={(e) => { setOpenId(null); setActiveCompanyId(e.target.value) }} style={ui.input}>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
-          <div style={{ display: 'flex', gap: 12, marginBottom: 20 }}>
-            {['pnl', 'expenses', 'cashflow'].map(tab => (
-              <button key={tab} onClick={() => setActiveTab(tab)} style={{
-                padding: '8px 16px', borderRadius: 12, border: 'none', background: activeTab === tab ? '#c026d3' : 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 600,
-              }}>
-                {tab === 'pnl' ? 'P&L' : tab === 'expenses' ? 'Expenses' : 'Cash Flow'}
-              </button>
-            ))}
-          </div>
+        {error && <div role="alert" style={ui.errorText}>{error}</div>}
 
-          {activeTab === 'pnl' && (
-            <div style={card}>
-              <h2>Profit & Loss</h2>
-              <p>Revenue: R {revenue.toFixed(2)}</p>
-              <p>Expenses: R {expenses.toFixed(2)}</p>
-              <div style={{ marginTop: 20 }}><RevenueLineChart data={monthlyData} /></div>
-            </div>
-          )}
-          {activeTab === 'expenses' && (
-            <div style={card}>
-              <h2>Expense Breakdown</h2>
-              <ExpensePieChart data={pieData} />
-            </div>
-          )}
-          {activeTab === 'cashflow' && (
-            <div style={card}>
-              <h2>Cash Flow</h2>
-              <p>Coming soon</p>
-            </div>
-          )}
-        </main>
+        {loading && !data ? (
+          <Skeleton lines={4} />
+        ) : reports.length === 0 && !error ? (
+          <EmptyState icon="reports" title={t('client.no_reports')} text={t('client.no_reports_text')} />
+        ) : (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+            {reports.map((r) => {
+              const open = openId === r.id
+              return (
+                <li key={r.id}>
+                  <Card gradient style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h2 style={{ ...ui.subheading, overflowWrap: 'anywhere' }}>{r.title}</h2>
+                        <div style={ui.muted}>
+                          {r.period ? `${r.period} · ` : ''}
+                          {fmt.format(new Date(r.created_at))}
+                        </div>
+                      </div>
+                      <Button variant="ghost" aria-expanded={open} onClick={() => setOpenId(open ? null : r.id)}>
+                        {open ? t('client.hide_details') : t('client.show_details')}
+                      </Button>
+                    </div>
+                    {open && <DataView value={r.data} lang={lang} />}
+                  </Card>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </div>
-    </>
-  );
+    </PageShell>
+  )
 }
