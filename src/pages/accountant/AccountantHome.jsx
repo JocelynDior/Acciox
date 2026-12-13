@@ -1,223 +1,69 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
-import { db, collection, onSnapshot, query, where, orderBy, limit } from '../../firebase';
-import Navbar from '../../components/Navbar';
-import Sidebar from '../../components/Sidebar';
-import { FiBriefcase, FiClock, FiAlertCircle, FiCheckCircle, FiSearch, FiChevronRight } from 'react-icons/fi';
-
-const pageWrapper = {
-  background: 'transparent',
-  minHeight: '100vh', display: 'flex',
-  fontFamily: "'Inter', system-ui, sans-serif",
-};
-const card = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  WebkitBackdropFilter: 'blur(20px)', border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 16, padding: 20, color: '#fff',
-};
-const gradientTitle = {
-  background: 'linear-gradient(to right, #c026d3, #e879f9)',
-  WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-  backgroundClip: 'text', fontWeight: 700,
-};
-const companyCardStyle = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  border: '1px solid rgba(255,255,255,0.15)', borderRadius: 16, padding: 20, color: '#fff',
-  cursor: 'pointer', transition: 'all 0.2s ease',
-};
-const tabStyle = (active) => ({
-  padding: '10px 20px', borderRadius: 12, border: 'none', cursor: 'pointer',
-  background: active ? 'linear-gradient(135deg, #7e22ce, #c026d3)' : 'rgba(255,255,255,0.07)',
-  color: '#fff', fontWeight: active ? 600 : 400, fontSize: '0.9rem', transition: 'all 0.2s',
-});
+// src/pages/accountant/AccountantHome.jsx (Phase 9, REWRITTEN once)
+// ONE file for accountants AND bookkeepers (/accountant and /bookkeeper). The home circles come from roleFeatures.js by role,
+// so nothing here needs to know which of the two is signed in.
+// Under the circles: how many proposals wait for review, the latest proposals, and the person's companies.
+import React from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useCompanies } from '../../context/CompanyContext'
+import { useApiData } from '../../hooks/useApiData'
+import { useI18n } from '../../i18n'
+import DashboardShell from '../../components/layout/DashboardShell'
+import CompanyCard from '../../components/dashboard/CompanyCard'
+import RecentProposalsPanel from '../../components/dashboard/RecentProposalsPanel'
+import StatTile from '../../components/dashboard/StatTile'
+import Button from '../../components/shared/Button'
+import Card from '../../components/shared/Card'
+import EmptyState from '../../components/shared/EmptyState'
+import Skeleton from '../../components/shared/Skeleton'
+import { ui } from '../../styles/ui'
 
 export default function AccountantHome() {
-  const { currentUser } = useAuth();
-  const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(window.innerWidth > 768);
-  const [companies, setCompanies] = useState([]);
-  const [transactions, setTransactions] = useState([]);
-  const [activities, setActivities] = useState([]);
-  const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState('mine');
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const { setActiveCompanyId } = useCompanies()
+  const { data, loading, error } = useApiData('/api/dashboard/staff')
+  const companies = data?.companies || []
 
-  useEffect(() => {
-    const handleResize = () => setIsDesktop(window.innerWidth > 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  // Fetch ALL verified companies
-  useEffect(() => {
-    const q = query(collection(db, 'companies'), where('status', '==', 'verified'));
-    const unsub = onSnapshot(q, snapshot => {
-      setCompanies(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
-  }, []);
-
-  // Fetch transactions
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'transactions'), snapshot => {
-      setTransactions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-    return () => unsub();
-  }, []);
-
-  // Fetch recent activity - only if user exists
-  useEffect(() => {
-    if (!currentUser?.email) return;
-    try {
-      const q = query(
-        collection(db, 'auditLogs'),
-        where('performedBy', '==', currentUser.email),
-        orderBy('timestamp', 'desc'),
-        limit(5)
-      );
-      const unsub = onSnapshot(q, snapshot => {
-        setActivities(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-      });
-      return () => unsub();
-    } catch (e) {
-      console.error('Audit log fetch failed', e);
-    }
-  }, [currentUser]);
-
-  const pendingTx = transactions.filter(t => t.status === 'pending').length;
-  const completedToday = transactions.filter(t => {
-    if (t.status !== 'completed' || !t.completedAt) return false;
-    const today = new Date();
-    const d = new Date(t.completedAt.seconds * 1000);
-    return d.toDateString() === today.toDateString();
-  }).length;
-  const flaggedItems = transactions.filter(t => t.needsReview === true).length;
-
-  // Split companies into my companies vs other companies
-  const myCompanies = companies.filter(c => c.assignedAccountantId === currentUser?.uid);
-  const otherCompanies = companies.filter(c => c.assignedAccountantId !== currentUser?.uid);
-
-  const filterCompanies = (list) => list.filter(c =>
-    (c.companyName || '').toLowerCase().includes(search.toLowerCase())
-  );
-
-  const formatDate = (ts) => {
-    if (!ts) return '';
-    return new Date(ts.seconds * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  };
-
-  const currentDate = new Date().toLocaleDateString('en-US', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-  });
-
-  const mainContent = {
-    marginLeft: isDesktop ? 260 : 0,
-    padding: isDesktop ? '80px 24px 40px' : '80px 16px 40px',
-    flex: 1,
-  };
-
-  const displayedCompanies = filterCompanies(activeTab === 'mine' ? myCompanies : otherCompanies);
-
-  const renderCompanyCard = (company) => (
-    <div
-      key={company.id}
-      style={companyCardStyle}
-      onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-4px)'; e.currentTarget.style.boxShadow = '0 12px 30px rgba(192,38,211,0.25)'; }}
-      onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = ''; }}
-      onClick={() => navigate('/accountant/company/' + company.id)}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12 }}>
-        <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'linear-gradient(135deg, #7e22ce, #c026d3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: '1.2rem' }}>
-          {company.companyName?.charAt(0).toUpperCase() || '?'}
-        </div>
-        <div>
-          <strong>{company.companyName}</strong>
-          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.85rem' }}>{company.industry || 'N/A'}</div>
-        </div>
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.5)' }}>Last active: {formatDate(company.lastActivity) || '—'}</div>
-          <span style={{ padding: '2px 10px', borderRadius: 20, fontSize: '0.75rem', fontWeight: 600, background: '#22c55e', color: '#000' }}>Verified</span>
-          {company.assignedAccountantId === currentUser?.uid && (
-            <span style={{ marginLeft: 6, padding: '2px 10px', borderRadius: 20, fontSize: '0.75rem', fontWeight: 600, background: '#c026d3', color: '#fff' }}>Assigned</span>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', color: '#e879f9', fontWeight: 600 }}>
-          Open <FiChevronRight />
-        </div>
-      </div>
-    </div>
-  );
+  const open = (company) => {
+    setActiveCompanyId(company.id)
+    navigate(`/company/${company.id}`)
+  }
 
   return (
-    <>
-      <Navbar onMenuClick={() => setSidebarOpen(prev => !prev)} />
-      <div style={pageWrapper}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main style={mainContent}>
-          <div style={{ marginBottom: 28 }}>
-            <h1 style={{ ...gradientTitle, fontSize: '1.8rem', marginBottom: 4 }}>
-              Welcome back, {currentUser?.displayName || 'Accountant'}
-            </h1>
-            <p style={{ color: 'rgba(255,255,255,0.6)' }}>{currentDate}</p>
+    <DashboardShell>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))', gap: 'var(--sp-3)' }}>
+          <StatTile label={t('dashboard.stat_proposals')} value={data?.proposalsPending} loading={loading && !data} onClick={() => navigate('/proposals')} />
+          <StatTile label={t('dashboard.stat_companies')} value={data ? companies.length : undefined} loading={loading && !data} onClick={() => navigate('/companies')} />
+        </div>
+
+        {error && <div role="alert" style={ui.errorText}>{error}</div>}
+
+        <RecentProposalsPanel proposals={data?.recentProposals} companies={companies} loading={loading} />
+
+        <Card as="section" aria-label={t('dashboard.your_companies')} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-3)' }}>
+            <h2 style={ui.subheading}>{t('dashboard.your_companies')}</h2>
+            <Button variant="ghost" onClick={() => navigate('/companies')}>
+              {t('dashboard.view_all')}
+            </Button>
           </div>
 
-          {/* Stats */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, marginBottom: 32 }}>
-            <div style={card}><FiBriefcase size={24} color="#c026d3" /><h2 style={{ fontSize: '2rem', margin: '8px 0', fontWeight: 700 }}>{companies.length}</h2><p style={{ color: 'rgba(255,255,255,0.7)' }}>Total Companies</p></div>
-            <div style={card}><FiClock size={24} color="#f59e0b" /><h2 style={{ fontSize: '2rem', margin: '8px 0', fontWeight: 700 }}>{pendingTx}</h2><p style={{ color: 'rgba(255,255,255,0.7)' }}>Pending Transactions</p></div>
-            <div style={card}><FiCheckCircle size={24} color="#22c55e" /><h2 style={{ fontSize: '2rem', margin: '8px 0', fontWeight: 700 }}>{completedToday}</h2><p style={{ color: 'rgba(255,255,255,0.7)' }}>Completed Today</p></div>
-            <div style={card}><FiAlertCircle size={24} color="#ef4444" /><h2 style={{ fontSize: '2rem', margin: '8px 0', fontWeight: 700 }}>{flaggedItems}</h2><p style={{ color: 'rgba(255,255,255,0.7)' }}>Flagged Items</p></div>
-          </div>
-
-          {/* Search */}
-          <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.07)', borderRadius: 12, padding: '0 14px', marginBottom: 16 }}>
-            <FiSearch color="rgba(255,255,255,0.5)" />
-            <input placeholder="Search companies..." value={search} onChange={e => setSearch(e.target.value)} style={{ background: 'transparent', border: 'none', color: '#fff', padding: '12px 8px', outline: 'none', width: '100%' }} />
-          </div>
-
-          {/* Tabs */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
-            <button style={tabStyle(activeTab === 'mine')} onClick={() => setActiveTab('mine')}>
-              My Companies ({myCompanies.length})
-            </button>
-            <button style={tabStyle(activeTab === 'all')} onClick={() => setActiveTab('all')}>
-              All Companies ({otherCompanies.length})
-            </button>
-          </div>
-
-          {displayedCompanies.length === 0 ? (
-            <div style={{ ...card, textAlign: 'center', color: 'rgba(255,255,255,0.5)', padding: 40 }}>
-              {activeTab === 'mine' ? 'No companies assigned to you yet.' : 'No other companies found.'}
-            </div>
+          {loading && !data ? (
+            <Skeleton lines={3} />
+          ) : companies.length === 0 ? (
+            <EmptyState icon="companies" title={t('dashboard.no_staff_companies')} text={t('dashboard.no_staff_companies_text')} style={{ border: 'none', padding: 'var(--sp-3)' }} />
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16, marginBottom: 32 }}>
-              {displayedCompanies.map(renderCompanyCard)}
-            </div>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 18rem), 1fr))', gap: 'var(--sp-3)' }}>
+              {companies.map((c) => (
+                <li key={c.id} style={{ minWidth: 0 }}>
+                  <CompanyCard company={c} onClick={() => open(c)} />
+                </li>
+              ))}
+            </ul>
           )}
-
-          {/* Recent Activity */}
-          <h2 style={{ marginBottom: 16, fontSize: '1.2rem', color: '#fff' }}>Recent Activity</h2>
-          <div style={card}>
-            {activities.length === 0 ? (
-              <p style={{ color: 'rgba(255,255,255,0.5)' }}>No recent activity.</p>
-            ) : (
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                {activities.map((act, idx) => (
-                  <li key={act.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: idx < activities.length - 1 ? '1px solid rgba(255,255,255,0.1)' : 'none' }}>
-                    <span>{act.action} – {act.companyName || ''}</span>
-                    <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.85rem' }}>
-                      {act.timestamp ? new Date(act.timestamp.seconds * 1000).toLocaleTimeString() : ''}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </main>
+        </Card>
       </div>
-    </>
-  );
+    </DashboardShell>
+  )
 }
