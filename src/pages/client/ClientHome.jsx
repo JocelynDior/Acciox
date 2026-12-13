@@ -1,109 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
-import { db, collection, onSnapshot, query, where } from '../../firebase';
-import { Link } from 'react-router-dom';
-import Navbar from '../../components/Navbar';
-import Sidebar from '../../components/Sidebar';
-import {
-  FiEye, FiDollarSign, FiTrendingUp, FiTrendingDown, FiFileText, FiMessageSquare, FiFile, FiPieChart,
-} from 'react-icons/fi';
-
-const pageWrapper = {
-  background: 'transparent',
-  minHeight: '100vh',
-  display: 'flex',
-};
+// src/pages/client/ClientHome.jsx (Phase 9, REWRITTEN once)
+// The client's home: the home circles for the client role (from config/roleFeatures.js) and "Your companies" under them.
+import React from 'react'
+import { useApiData } from '../../hooks/useApiData'
+import DashboardShell from '../../components/layout/DashboardShell'
+import ClientCompaniesPanel from '../../components/dashboard/ClientCompaniesPanel'
 
 export default function ClientHome() {
-  const { currentUser, companyId } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [transactions, setTransactions] = useState([]);
-  const [isDesktop, setIsDesktop] = useState(window.innerWidth > 768);
-
-  useEffect(() => {
-    const handleResize = () => setIsDesktop(window.innerWidth > 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  useEffect(() => {
-    if (!companyId) return;
-    const q = query(collection(db, 'transactions'), where('companyId', '==', companyId));
-    const unsub = onSnapshot(q, snap => setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
-    return () => unsub();
-  }, [companyId]);
-
-  const now = new Date();
-  const monthlyTx = transactions.filter(tx => {
-    if (!tx.createdAt) return false;
-    const d = new Date(tx.createdAt.seconds * 1000);
-    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  });
-  const revenue = monthlyTx.filter(t => t.type === 'income').reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-  const expenses = monthlyTx.filter(t => t.type === 'expense').reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-  const net = revenue - expenses;
-
-  const mainContent = {
-    marginLeft: isDesktop ? 260 : 0,
-    padding: isDesktop ? '80px 24px 40px' : '80px 16px 40px',
-    flex: 1,
-  };
-
-  const gridStyle = {
-    display: 'grid',
-    gridTemplateColumns: isDesktop ? 'repeat(4, 1fr)' : 'repeat(2, 1fr)',
-    gap: 16,
-    marginBottom: 32,
-  };
-
-  const card = {
-    background: 'rgba(255,255,255,0.08)',
-    backdropFilter: 'blur(20px)',
-    border: '1px solid rgba(255,255,255,0.15)',
-    borderRadius: 16,
-    padding: isDesktop ? 20 : 12,
-    color: '#fff',
-  };
-
-  const h2Style = {
-    fontSize: isDesktop ? '1.5rem' : '1.2rem',
-    margin: '8px 0 4px',
-  };
-
+  const { data, loading, error } = useApiData('/api/dashboard/client')
   return (
-    <>
-      <Navbar onMenuClick={() => setSidebarOpen(prev => !prev)} />
-      <div style={pageWrapper}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main style={mainContent}>
-          <div style={{ marginBottom: 28 }}>
-            <h1 style={{ color: '#fff' }}>Welcome, {currentUser?.displayName || 'Client'}</h1>
-            <span style={{ background: 'rgba(255,255,255,0.1)', padding: '4px 12px', borderRadius: 20, color: '#fff', fontSize: '0.85rem' }}>👁️ View Only Access</span>
-          </div>
-
-          <div style={gridStyle}>
-            <div style={card}><FiDollarSign color="#c026d3" size={20} /><h2 style={h2Style}>R {revenue.toFixed(2)}</h2><p>Revenue this month</p></div>
-            <div style={card}><FiTrendingDown color="#ef4444" size={20} /><h2 style={h2Style}>R {expenses.toFixed(2)}</h2><p>Expenses this month</p></div>
-            <div style={card}><FiTrendingUp color={net >= 0 ? '#22c55e' : '#ef4444'} size={20} /><h2 style={h2Style}>R {net.toFixed(2)}</h2><p>Net Profit</p></div>
-            <div style={card}><FiPieChart color="#f59e0b" size={20} /><h2 style={h2Style}>R 0.00</h2><p>Tax</p></div>
-          </div>
-
-          <h3 style={{ color: '#fff', marginBottom: 16 }}>Recent Transactions</h3>
-          <div style={{ ...card, padding: isDesktop ? 20 : 12 }}>
-            {monthlyTx.slice(0, 5).map(tx => (
-              <div key={tx.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                <span>{tx.description}</span><span>R {parseFloat(tx.amount || 0).toFixed(2)}</span>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', gap: 12, marginTop: 24, flexWrap: 'wrap' }}>
-            <Link to="/client/reports" style={{ ...card, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8 }}><FiFileText /> View Reports</Link>
-            <Link to="/client/chat" style={{ ...card, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8 }}><FiMessageSquare /> Open Chat</Link>
-            <Link to={'/company/' + companyId + '/invoices'} style={{ ...card, textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8 }}><FiFile /> View Invoices</Link>
-          </div>
-        </main>
-      </div>
-    </>
-  );
+    <DashboardShell>
+      <ClientCompaniesPanel companies={data?.companies} loading={loading} error={error} />
+    </DashboardShell>
+  )
 }
