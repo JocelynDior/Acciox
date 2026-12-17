@@ -22,6 +22,8 @@ const schema = z.object({
   // Website addresses
   ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
   APP_URL: z.string().url().default('http://localhost:5173'),
+  // This server's own public address (Render). Xero and QuickBooks send people back here after sign-in.
+  API_URL: z.string().url().optional(),
 
   // AI (needed from Phase 12; optional now so the server can start without them)
   AI_PROVIDER: z.enum(['gemini', 'openai_compatible']).default('gemini'),
@@ -34,6 +36,7 @@ const schema = z.object({
   // Plug-ins (needed from Phase 11; optional now)
   XERO_CLIENT_ID: z.string().optional(),
   XERO_CLIENT_SECRET: z.string().optional(),
+  XERO_SCOPES: z.string().optional(), // space separated; only set this if Xero asks for different scopes
   QBO_CLIENT_ID: z.string().optional(),
   QBO_CLIENT_SECRET: z.string().optional(),
   QBO_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
