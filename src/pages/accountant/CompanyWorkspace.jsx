@@ -1,207 +1,83 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
-import { db, doc, onSnapshot, collection, query, where, orderBy, limit } from '../../firebase';
-import Navbar from '../../components/Navbar';
-import Sidebar from '../../components/Sidebar';
-import {
-  FiArrowLeft, FiBriefcase, FiClock, FiAlertCircle, FiTrendingUp, FiRefreshCw,
-  FiList, FiUsers, FiDollarSign, FiPieChart, FiCreditCard, FiMessageSquare, FiCpu,
-} from 'react-icons/fi';
+// src/pages/accountant/CompanyWorkspace.jsx (Phase 11, REWRITTEN once)
+// One company's hub for admins, accountants and bookkeepers: the company header, then a circle for each part of its books.
+//   /company/:companyId
+// The circles come from COMPANY_FEATURES in config/roleFeatures.js. The pages behind them are built in Phases 14 to 18,
+// so until then a circle may lead to a "coming soon" page.
+// Data:  the company comes from CompanyContext (staff: the ones they imported, admin: all).  GET /api/connectors?companyId= for the last sync.
+import React, { useEffect, useMemo } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useAuth } from '../../context/AuthContext'
+import { useCompanies } from '../../context/CompanyContext'
+import { useApiData } from '../../hooks/useApiData'
+import { useI18n } from '../../i18n'
+import { COMPANY_FEATURES } from '../../config/roleFeatures'
+import PageShell from '../../components/layout/PageShell'
+import FeatureGrid from '../../components/layout/FeatureGrid'
+import CompanyHubHeader from '../../components/companies/CompanyHubHeader'
+import Button from '../../components/shared/Button'
+import EmptyState from '../../components/shared/EmptyState'
+import Skeleton from '../../components/shared/Skeleton'
 
-// ---- Inline Styles ----
-const pageWrapper = {
-  background: 'transparent',
-  minHeight: '100vh', display: 'flex',
-  fontFamily: "'Inter', system-ui, sans-serif",
-};
-const mainContentBase = { paddingTop: 80, padding: '80px 24px 40px', flex: 1, marginLeft: 260 };
-const card = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  WebkitBackdropFilter: 'blur(20px)', border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 16, padding: 20, color: '#fff',
-};
-const gradientTitle = {
-  background: 'linear-gradient(to right, #c026d3, #e879f9)',
-  WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-  backgroundClip: 'text', fontWeight: 700,
-};
-const navCardBase = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  border: '1px solid rgba(255,255,255,0.15)', borderRadius: 16, padding: 24,
-  color: '#fff', transition: 'all 0.2s ease', cursor: 'pointer',
-  display: 'flex', flexDirection: 'column', alignItems: 'center', textDecoration: 'none',
-};
-const navCardHover = { transform: 'translateY(-4px)', boxShadow: '0 12px 30px rgba(192,38,211,0.25)' };
+// undefined = no connection (say nothing)   null = connected but never synced   text = time of the latest sync
+export function latestSync(connectors) {
+  const connected = (Array.isArray(connectors) ? connectors : []).filter((c) => c.status === 'connected' || c.status === 'needs_attention')
+  if (connected.length === 0) return undefined
+  const times = connected.map((c) => c.last_sync_at).filter(Boolean).sort()
+  return times.length ? times[times.length - 1] : null
+}
 
 export default function CompanyWorkspace() {
-  const { companyId } = useParams();
-  const navigate = useNavigate();
-  const { currentUser } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(window.innerWidth > 768);
-  const [company, setCompany] = useState(null);
-  const [recentTx, setRecentTx] = useState([]);
-  const [allTx, setAllTx] = useState([]);
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const { companyId } = useParams()
+  const { role } = useAuth()
+  const { companies, loading, setActiveCompanyId } = useCompanies()
 
+  const company = companies.find((c) => c.id === companyId) ?? null
+  const isAdmin = role === 'admin'
+  const listPage = isAdmin ? '/admin/companies' : '/companies'
+
+  // opening a company makes it the active one (its name shows in the top bar)
   useEffect(() => {
-    const handleResize = () => setIsDesktop(window.innerWidth > 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+    if (company) setActiveCompanyId(company.id)
+  }, [company?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!companyId) return;
-    const unsub = onSnapshot(doc(db, 'companies', companyId), (snap) => {
-      if (snap.exists()) setCompany({ id: snap.id, ...snap.data() });
-      else setCompany(null);
-    });
-    return () => unsub();
-  }, [companyId]);
+  const connectors = useApiData(company ? `/api/connectors?companyId=${company.id}` : null)
+  const lastSyncAt = latestSync(connectors.data)
 
-  useEffect(() => {
-    if (!companyId) return;
-    const q = query(
-      collection(db, 'transactions'),
-      where('companyId', '==', companyId),
-      orderBy('createdAt', 'desc')
-    );
-    const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setAllTx(list);
-      setRecentTx(list.slice(0, 5));
-    });
-    return () => unsub();
-  }, [companyId]);
-
-  const now = new Date();
-  const thisMonth = (tx) => {
-    if (!tx.createdAt) return false;
-    const date = new Date(tx.createdAt.seconds * 1000);
-    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-  };
-  const monthlyTx = allTx.filter(thisMonth);
-  const pendingReview = allTx.filter(t => t.status === 'pending' || t.needsReview === true).length;
-  const totalExpenses = allTx.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
-
-  const lastSync = company?.lastSync ? new Date(company.lastSync.seconds * 1000).toLocaleString() : 'Never';
-
-  // Build nav items using string concatenation to avoid backticks
-  const baseCompanyPath = '/company/' + companyId;
-  const navItems = [
-    { to: baseCompanyPath + '/transactions', icon: <FiList size={28} />, label: 'Transactions' },
-    { to: baseCompanyPath + '/expenses', icon: <FiUsers size={28} />, label: 'Staff Expenses' },
-    { to: baseCompanyPath + '/payroll', icon: <FiDollarSign size={28} />, label: 'Payroll' },
-    { to: baseCompanyPath + '/reports', icon: <FiPieChart size={28} />, label: 'Reports' },
-    { to: baseCompanyPath + '/invoices', icon: <FiCreditCard size={28} />, label: 'Invoices' },
-    { to: baseCompanyPath + '/chat/group', icon: <FiMessageSquare size={28} />, label: 'Group Chat' },
-    { to: baseCompanyPath + '/chat/ai', icon: <FiCpu size={28} />, label: 'AI Chat' },
-    { to: '/accountant/sync', icon: <FiRefreshCw size={28} />, label: 'Sync Manager' },
-  ];
-
-  const mainContent = {
-    ...mainContentBase,
-    marginLeft: isDesktop ? 260 : 0,
-  };
+  const items = useMemo(
+    () =>
+      COMPANY_FEATURES.map((f) => ({
+        key: f.page,
+        icon: f.icon,
+        label: t(`shell.f_${f.page}`),
+        locked: false,
+        onOpen: () => navigate(f.route.replace(':companyId', companyId)),
+      })),
+    [companyId, navigate, t],
+  )
 
   return (
-    <>
-      <Navbar onMenuClick={() => setSidebarOpen(prev => !prev)} />
-      <div style={pageWrapper}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} companyId={companyId} companyName={company?.companyName} />
-        <main style={mainContent}>
-          <button onClick={() => navigate('/accountant')} style={{ background: 'none', border: 'none', color: '#e879f9', cursor: 'pointer', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.95rem' }}>
-            <FiArrowLeft /> Back to Companies
-          </button>
+    <PageShell title={company?.name ?? t('companies.title')} backTo={listPage}>
+      {loading && !company ? (
+        <Skeleton lines={5} />
+      ) : !company ? (
+        <EmptyState icon="companies" title={t('companies.not_found')} text={t('companies.not_found_text')}>
+          <Button onClick={() => navigate(listPage)}>{t('companies.go_to_companies')}</Button>
+        </EmptyState>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
+          <CompanyHubHeader company={company} lastSyncAt={lastSyncAt}>
+            <Button variant="ghost" onClick={() => navigate(isAdmin ? `/admin/connectors?companyId=${company.id}` : '/sync')}>
+              {t('companies.connections')}
+            </Button>
+          </CompanyHubHeader>
 
-          {company && (
-            <div style={{ marginBottom: 28 }}>
-              <h1 style={{ ...gradientTitle, fontSize: '2rem', marginBottom: 4 }}>{company.companyName}</h1>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ background: '#22c55e', color: '#000', padding: '2px 12px', borderRadius: 20, fontSize: '0.8rem', fontWeight: 600 }}>Verified</span>
-                <span style={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.9rem' }}>{company.industry || 'N/A'}</span>
-                <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.8rem' }}>Joined {company.createdAt ? new Date(company.createdAt.seconds * 1000).toLocaleDateString() : ''}</span>
-              </div>
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 32 }}>
-            <div style={card}><FiBriefcase size={24} color="#c026d3" /><h2>{monthlyTx.length}</h2><p>Transactions (This Month)</p></div>
-            <div style={card}><FiAlertCircle size={24} color="#f59e0b" /><h2>{pendingReview}</h2><p>Pending AI Review</p></div>
-            <div style={card}><FiTrendingUp size={24} color="#3b82f6" /><h2>${totalExpenses.toFixed(2)}</h2><p>Total Expenses</p></div>
-            <div style={card}><FiRefreshCw size={24} color="#22c55e" /><p style={{ margin: '8px 0', fontWeight: 600 }}>Last Sync</p><p style={{ fontSize: '0.9rem' }}>{lastSync}</p></div>
+          <div style={{ maxWidth: '40rem', width: '100%', margin: '0 auto' }}>
+            <FeatureGrid items={items} />
           </div>
-
-          <h2 style={{ marginBottom: 16, color: '#fff', fontSize: '1.2rem' }}>Quick Navigation</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 16, marginBottom: 32 }}>
-            {navItems.map(item => (
-              <Link
-                key={item.to}
-                to={item.to}
-                style={navCardBase}
-                onMouseEnter={e => Object.assign(e.currentTarget.style, navCardHover)}
-                onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = ''; }}
-              >
-                <div style={{ color: '#e879f9', marginBottom: 12 }}>{item.icon}</div>
-                <span style={{ fontWeight: 600, textAlign: 'center' }}>{item.label}</span>
-              </Link>
-            ))}
-          </div>
-
-          <h2 style={{ marginBottom: 16, color: '#fff' }}>Recent Transactions</h2>
-          <div style={card}>
-            {recentTx.length === 0 ? (
-              <p style={{ color: 'rgba(255,255,255,0.5)' }}>No transactions yet.</p>
-            ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', color: '#fff', fontSize: '0.9rem' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.2)' }}>
-                    <th style={{ textAlign: 'left', padding: '8px 0' }}>Date</th>
-                    <th style={{ textAlign: 'left', padding: '8px 0' }}>Description</th>
-                    <th style={{ textAlign: 'right', padding: '8px 0' }}>Amount</th>
-                    <th style={{ textAlign: 'left', padding: '8px 0' }}>Category</th>
-                    <th style={{ textAlign: 'center', padding: '8px 0' }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentTx.map(tx => (
-                    <tr key={tx.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                      <td style={{ padding: '8px 0' }}>{tx.date || (tx.createdAt ? new Date(tx.createdAt.seconds * 1000).toLocaleDateString() : '')}</td>
-                      <td style={{ padding: '8px 0' }}>{tx.description || '—'}</td>
-                      <td style={{ padding: '8px 0', textAlign: 'right' }}>${parseFloat(tx.amount || 0).toFixed(2)}</td>
-                      <td style={{ padding: '8px 0' }}>{tx.category || 'Uncategorized'}</td>
-                      <td style={{ padding: '8px 0', textAlign: 'center' }}>
-                        <span style={{
-                          background: tx.status === 'completed' ? '#22c55e' : tx.status === 'pending' ? '#f59e0b' : '#ef4444',
-                          color: '#000', padding: '2px 10px', borderRadius: 20, fontSize: '0.75rem', fontWeight: 600,
-                        }}>
-                          {tx.status || 'pending'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <div style={{ marginTop: 16, textAlign: 'right' }}>
-              <Link to={baseCompanyPath + '/transactions'} style={{ color: '#e879f9', textDecoration: 'none', fontWeight: 600 }}>View All →</Link>
-            </div>
-          </div>
-
-          <h2 style={{ marginTop: 32, marginBottom: 16, color: '#fff' }}>AI Processing Status</h2>
-          <div style={card}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ color: 'rgba(255,255,255,0.8)' }}>AI Engine: Active</span>
-              <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.9rem' }}>
-                Last processed: {allTx.length > 0 ? new Date(Math.max(...allTx.map(t => t.createdAt?.seconds || 0)*1000)).toLocaleTimeString() : 'N/A'}
-              </span>
-            </div>
-            <p style={{ marginTop: 8, color: 'rgba(255,255,255,0.6)' }}>
-              Items processed today: {allTx.filter(t => t.processedAt && new Date(t.processedAt.seconds*1000).toDateString() === new Date().toDateString()).length}
-            </p>
-          </div>
-        </main>
-      </div>
-    </>
-  );
+        </div>
+      )}
+    </PageShell>
+  )
 }
