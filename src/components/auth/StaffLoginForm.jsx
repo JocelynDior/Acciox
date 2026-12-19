@@ -40,7 +40,7 @@ export default function StaffLoginForm({ initialKey = '', onSignedIn, onBack }) 
       if (sessionError) throw sessionError
       onSignedIn?.(profile)
     } catch (err) {
-      const showServer = err instanceof ApiError && (err.status === 0 || err.status === 403 || err.status === 429)
+      const showServer = err instanceof ApiError && (err.status === 0 || err.status === 403 || err.status === 429 || err.message.includes('[debug:'))
       setError(showServer ? err.message : t('auth.incorrect_details'))
     } finally {
       setBusy(false)
