@@ -19,8 +19,8 @@ export class ApiError extends Error {
 
 const OFFLINE_MESSAGE = 'Cannot reach the server. It may be waking up, please try again in a moment.'
 
-// Developer help. Set VITE_DEBUG_ERRORS=true in Vercel to see more detail on screen. Leave it unset for real users.
-const DEBUG = import.meta.env.VITE_DEBUG_ERRORS === 'true'
+// TEMPORARY while building: failed calls show where they went and why. Change to false before real users arrive.
+const DEBUG = true
 
 async function authHeaders() {
   // getSession() refreshes an expired token by itself
@@ -49,7 +49,7 @@ async function request(path, { method = 'GET', body, signal } = {}) {
 
 async function failure(res) {
   const data = await res.json().catch(() => ({}))
-  // `debug` only arrives when the server runs with DEBUG_ERRORS=true, so real users never see it.
+  // `debug` is the server's real reason (switched in api/lib/env.js).
   const detail = data.debug ? ` [debug: ${data.debug}]` : DEBUG ? ` [debug: HTTP ${res.status} from ${res.url}]` : ''
   return new ApiError((data.error || `Request failed (${res.status})`) + detail, res.status, data.code ?? null)
 }
