@@ -19,6 +19,9 @@ const schema = z.object({
   SUPABASE_ANON_KEY: z.string().min(20),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
 
+  // Developer help: when 'true' the server adds the real reason to failed replies. Keep it 'false' (or unset) for real users.
+  DEBUG_ERRORS: z.enum(['true', 'false']).default('false'),
+
   // Website addresses
   ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
   APP_URL: z.string().url().default('http://localhost:5173'),
@@ -71,6 +74,7 @@ export function loadEnv(source = process.env) {
   return Object.freeze({
     ...e,
     isProduction: e.NODE_ENV === 'production',
+    debugErrors: e.DEBUG_ERRORS === 'true',
     allowedOrigins: e.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
   })
 }
@@ -85,3 +89,7 @@ try {
 }
 
 export const env = loaded
+
+if (env.debugErrors && env.isProduction) {
+  console.warn('[warning] DEBUG_ERRORS is on: failed replies include the real reason. Switch it off before real users sign up.')
+}
