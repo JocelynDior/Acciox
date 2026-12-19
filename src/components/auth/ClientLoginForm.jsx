@@ -22,7 +22,7 @@ export default function ClientLoginForm({ onSignedIn, onStaffDoor }) {
   const fail = (err) => {
     // A wrong login says one thing only. Offline, locked-out and suspended messages from the server are safe to show.
     const showServer = err instanceof ApiError && (err.status === 0 || err.status === 403 || err.status === 429 || err.message.includes('[debug:'))
-    setError(showServer ? err.message : t('auth.incorrect_details'))
+    setError(showServer ? err.message : t('auth.incorrect_details') + (err instanceof ApiError || !err ? '' : ` [debug: ${err.message ?? err}]`))
   }
 
   const onSubmit = async (e) => {
