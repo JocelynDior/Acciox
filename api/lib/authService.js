@@ -18,14 +18,21 @@ const USERNAME_TAKEN = Object.freeze({ status: 409, error: 'That username is tak
 const TOO_MANY = Object.freeze({ status: 429, error: 'Too many attempts, please try again later' })
 
 // Always writes the real reason to the server log (Render, private). Adds it to the reply as `debug` ONLY when
-// DEBUG_ERRORS=true on Render, so real users keep getting the same vague answer.
-function failWith(base, step, err) {
+// env.debugErrors is true (see api/lib/env.js). TEMPORARY: sign-in shows it too while you build; switch it off with the one flag.
+function failWith(base, step, err, expose = true) {
   const status = err?.status ? ` HTTP ${err.status}` : ''
   const code = err?.code ? ` code=${err.code}` : ''
   const message = err?.message ?? String(err ?? 'unknown')
   console.error(`[auth] ${step} failed:${status}${code} ${message}`)
-  if (!env.debugErrors) return base
+  if (!env.debugErrors || !expose) return base
   return { ...base, debug: `${step}: ${message}${code}${status}`.trim() }
+}
+
+// A refused sign-in that is not a Supabase error (wrong door, no profile...). Logged always; its reason is added to the reply
+// only while env.debugErrors is true (TEMPORARY, see api/lib/env.js).
+function deny(step, detail) {
+  console.error(`[auth] sign-in refused at ${step}: ${detail}`)
+  return env.debugErrors ? { ...FAIL, debug: `${step}: ${detail}` } : FAIL
 }
 
 // The same rules the website checks (ClientRegisterForm.jsx)
@@ -56,10 +63,11 @@ export async function resolveEmail(identifier) {
 //                               and the role chosen on the form must match the account
 export async function loginWithPassword({ identifier, password, adminKey, role }) {
   const staffDoor = adminKey !== undefined
-  if (staffDoor && !checkAdminKey(adminKey)) return FAIL
+  if (staffDoor && !checkAdminKey(adminKey)) return deny('admin key', 'the key typed does not match ADMIN_KEY on Render')
 
   const email = await resolveEmail(identifier)
-  if (!email || typeof password !== 'string' || !password) return FAIL
+  if (!email) return deny('finding the account', `no profile has the username "${String(identifier ?? '').trim()}" (use the email, or check the username)`)
+  if (typeof password !== 'string' || !password) return deny('password', 'no password was sent')
 
   const anon = createAnonClient()
   const { data, error } = await anon.auth.signInWithPassword({ email, password })
@@ -69,9 +77,12 @@ export async function loginWithPassword({ identifier, password, adminKey, role }
   }
 
   const profile = await getProfile(data.user.id)
-  if (!profile) return FAIL
-  if (staffDoor !== STAFF_ROLES.includes(profile.role)) return FAIL // clients cannot use the staff door and the other way round
-  if (staffDoor && role !== profile.role) return FAIL
+  if (!profile) return deny('profile lookup', `signed in, but there is no profiles row for user ${data.user.id}`)
+  if (staffDoor !== STAFF_ROLES.includes(profile.role)) {
+    // clients cannot use the staff door and the other way round
+    return deny('login door', staffDoor ? `this is the staff door but the account role is "${profile.role}"` : `the account role is "${profile.role}", which must sign in through the staff door`)
+  }
+  if (staffDoor && role !== profile.role) return deny('staff role', `the form says "${role}" but the account role is "${profile.role}"`)
   if (profile.status === 'suspended') return SUSPENDED
 
   if (staffDoor) await writeAudit(profile.id, 'auth.staff_login', 'profiles', profile.id, { role: profile.role })
