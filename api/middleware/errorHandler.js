@@ -1,5 +1,7 @@
 // api/middleware/errorHandler.js (Phase 4, ONCE)
 // One place that turns errors into safe JSON. Details go to the server log, never to the browser.
+import { env } from '../lib/env.js'
+
 export function notFound(req, res) {
   res.status(404).json({ error: 'Not found' })
 }
@@ -24,7 +26,10 @@ export function errorHandler(err, req, res, next) {
 
   // Everything else is our fault: log it, say nothing useful to the caller.
   console.error(`[error] ${req.method} ${req.path}:`, err?.message ?? err)
-  res.status(500).json({ error: 'Something went wrong' })
+  res.status(500).json({
+    error: 'Something went wrong',
+    ...(env.debugErrors ? { debug: `${req.method} ${req.path}: ${err?.message ?? err}` } : {}),
+  })
 }
 
 export default errorHandler
