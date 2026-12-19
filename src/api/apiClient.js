@@ -19,6 +19,9 @@ export class ApiError extends Error {
 
 const OFFLINE_MESSAGE = 'Cannot reach the server. It may be waking up, please try again in a moment.'
 
+// Developer help. Set VITE_DEBUG_ERRORS=true in Vercel to see more detail on screen. Leave it unset for real users.
+const DEBUG = import.meta.env.VITE_DEBUG_ERRORS === 'true'
+
 async function authHeaders() {
   // getSession() refreshes an expired token by itself
   const { data } = await supabase.auth.getSession()
@@ -37,13 +40,18 @@ async function request(path, { method = 'GET', body, signal } = {}) {
     })
   } catch (err) {
     if (err?.name === 'AbortError') throw err
-    throw new ApiError(OFFLINE_MESSAGE, 0, 'network')
+    const hint = DEBUG
+      ? ` [debug: ${method} ${env.API_URL}${path} failed (${err?.message ?? 'network error'}). Check VITE_API_URL, that the Render service is live, and that ALLOWED_ORIGINS on Render equals ${window.location.origin}]`
+      : ''
+    throw new ApiError(OFFLINE_MESSAGE + hint, 0, 'network')
   }
 }
 
 async function failure(res) {
   const data = await res.json().catch(() => ({}))
-  return new ApiError(data.error || `Request failed (${res.status})`, res.status, data.code ?? null)
+  // `debug` only arrives when the server runs with DEBUG_ERRORS=true, so real users never see it.
+  const detail = data.debug ? ` [debug: ${data.debug}]` : DEBUG ? ` [debug: HTTP ${res.status} from ${res.url}]` : ''
+  return new ApiError((data.error || `Request failed (${res.status})`) + detail, res.status, data.code ?? null)
 }
 
 export async function apiFetch(path, options = {}) {
