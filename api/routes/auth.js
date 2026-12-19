@@ -19,7 +19,8 @@ export const router = Router()
 
 const TICKET_SECONDS = 5 * 60
 
-const sendFail = (res, result) => res.status(result.status ?? 401).json({ error: result.error ?? FAIL.error })
+const sendFail = (res, result) =>
+  res.status(result.status ?? 401).json({ error: result.error ?? FAIL.error, ...(result.debug ? { debug: result.debug } : {}) })
 
 const text = (max) => z.string().max(max)
 const emailField = z.string().trim().max(254).regex(EMAIL_RE)
