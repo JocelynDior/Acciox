@@ -11,7 +11,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
 
   // Secrets that only live on Render
-  ADMIN_KEY: z.string().min(32, 'must be at least 32 characters'),
+  ADMIN_KEY: z.string().min(1, 'must not be empty'), // any length: pick something you can remember
   ENCRYPTION_SECRET: z.string().min(32, 'must be at least 32 characters'),
 
   // Supabase
