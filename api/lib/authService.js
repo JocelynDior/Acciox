@@ -9,12 +9,24 @@ import { checkAdminKey } from './adminKey.js'
 import { createAnonClient, supabaseAdmin } from './supabaseAdmin.js'
 import { writeAudit } from './audit.js'
 import { STAFF_ROLES } from '../../shared/roles.js'
+import { env } from './env.js'
 
 export const FAIL = Object.freeze({ status: 401, error: 'Incorrect details' })
 const SUSPENDED = Object.freeze({ status: 403, error: 'This account is suspended' })
 const CANNOT_CREATE = Object.freeze({ status: 400, error: 'We could not create the account' })
 const USERNAME_TAKEN = Object.freeze({ status: 409, error: 'That username is taken' })
 const TOO_MANY = Object.freeze({ status: 429, error: 'Too many attempts, please try again later' })
+
+// Always writes the real reason to the server log (Render, private). Adds it to the reply as `debug` ONLY when
+// DEBUG_ERRORS=true on Render, so real users keep getting the same vague answer.
+function failWith(base, step, err) {
+  const status = err?.status ? ` HTTP ${err.status}` : ''
+  const code = err?.code ? ` code=${err.code}` : ''
+  const message = err?.message ?? String(err ?? 'unknown')
+  console.error(`[auth] ${step} failed:${status}${code} ${message}`)
+  if (!env.debugErrors) return base
+  return { ...base, debug: `${step}: ${message}${code}${status}`.trim() }
+}
 
 // The same rules the website checks (ClientRegisterForm.jsx)
 export const PASSWORD_MIN = 8
@@ -51,7 +63,10 @@ export async function loginWithPassword({ identifier, password, adminKey, role }
 
   const anon = createAnonClient()
   const { data, error } = await anon.auth.signInWithPassword({ email, password })
-  if (error || !data?.session || !data?.user) return error?.status === 429 ? TOO_MANY : FAIL
+  if (error || !data?.session || !data?.user) {
+    if (error?.status === 429) return TOO_MANY
+    return failWith(FAIL, 'sign-in (Supabase)', error ?? new Error('no session returned'))
+  }
 
   const profile = await getProfile(data.user.id)
   if (!profile) return FAIL
@@ -80,8 +95,8 @@ async function createAccount({ email, username, password, name, role }) {
     password,
     options: { data: { name: cleanName, username: cleanUsername } },
   })
-  if (error) return error.status === 429 ? TOO_MANY : CANNOT_CREATE // "already registered" gets the same words as any other problem
-  if (!data?.user) return CANNOT_CREATE
+  if (error) return error.status === 429 ? TOO_MANY : failWith(CANNOT_CREATE, 'sign-up (Supabase auth)', error) // "already registered" gets the same words as any other problem
+  if (!data?.user) return failWith(CANNOT_CREATE, 'sign-up (Supabase auth)', new Error('Supabase returned no user'))
 
   // Confirm-email switched on in Supabase: the person must click the link first, so there is no session yet.
   if (!data.session) {
@@ -98,7 +113,7 @@ async function createAccount({ email, username, password, name, role }) {
   if (profileError) {
     // Undo the half-made account so the email can be used again
     await supabaseAdmin.auth.admin.deleteUser(data.user.id).catch(() => {})
-    return profileError.code === '23505' ? USERNAME_TAKEN : CANNOT_CREATE
+    return profileError.code === '23505' ? USERNAME_TAKEN : failWith(CANNOT_CREATE, 'saving the profile (database)', profileError)
   }
 
   return { status: 201, session: data.session, profile }
