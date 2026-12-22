@@ -1,94 +1,56 @@
-import React from 'react';
-import {
-  LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
-} from 'recharts';
+// src/components/ReportCharts.jsx (Phase 15, ONCE)
+// Charts in theme colours. They also work without colour: names in a legend, a dashed line and value labels.
+//   <IncomeExpenseChart data={[{ label: '2026-01', income, expenses }]} currency="ZAR" />
+//   <BreakdownChart data={[{ label: 'Rent', value }]} currency="ZAR" />
+import React from 'react'
+import { Bar, BarChart, CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useI18n } from '../i18n'
+import { formatMoney } from './accounting/TransactionTable'
+import { ui } from '../styles/ui'
 
-const COLORS = ['#c026d3', '#7e22ce', '#e879f9', '#a855f7', '#d946ef'];
+export const SERIES = ['var(--pink)', 'var(--purple)', 'var(--fg-muted)']
 
-const CustomTooltip = ({ active, payload, label }) => {
-  if (active && payload && payload.length) {
-    return (
-      <div style={{
-        background: 'rgba(0,0,0,0.8)',
-        backdropFilter: 'blur(10px)',
-        border: '1px solid rgba(255,255,255,0.2)',
-        borderRadius: 8,
-        padding: 10,
-        color: '#fff',
-      }}>
-        <p>{label}</p>
-        {payload.map((entry, index) => (
-          <p key={index} style={{ color: entry.color }}>
-            {entry.name}: R {entry.value?.toLocaleString()}
-          </p>
-        ))}
-      </div>
-    );
-  }
-  return null;
-};
+function useFormat(currency) {
+  const { t, lang } = useI18n()
+  const short = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 })
+  return { t, money: (n) => formatMoney(lang, n, currency), short: (n) => short.format(n) }
+}
 
-export function RevenueLineChart({ data }) {
-  if (!data || data.length === 0)
-    return <p style={{ color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>No data available yet</p>;
+const tooltip = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)' }
+const axis = { stroke: 'var(--fg-muted)', tick: { fontSize: 12 } }
+
+export function IncomeExpenseChart({ data = [], currency = 'ZAR' }) {
+  const { t, money, short } = useFormat(currency)
+  if (!data.length) return <p style={ui.muted}>{t('common.no_data')}</p>
   return (
-    <ResponsiveContainer width="100%" height={300}>
+    <ResponsiveContainer width="100%" height={260}>
       <LineChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-        <XAxis dataKey="month" stroke="#fff" />
-        <YAxis stroke="#fff" />
-        <Tooltip content={<CustomTooltip />} />
+        <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+        <XAxis dataKey="label" {...axis} />
+        <YAxis tickFormatter={short} width={48} {...axis} />
+        <Tooltip formatter={money} contentStyle={tooltip} />
         <Legend />
-        <Line type="monotone" dataKey="revenue" stroke="#c026d3" strokeWidth={2} />
-        <Line type="monotone" dataKey="expenses" stroke="#7e22ce" strokeWidth={2} />
+        <Line name={t('reports.income')} dataKey="income" stroke={SERIES[0]} strokeWidth={2} />
+        <Line name={t('reports.expenses')} dataKey="expenses" stroke={SERIES[1]} strokeWidth={2} strokeDasharray="6 4" />
       </LineChart>
     </ResponsiveContainer>
-  );
+  )
 }
 
-export function ExpensePieChart({ data }) {
-  if (!data || data.length === 0)
-    return <p style={{ color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>No data available yet</p>;
+export function BreakdownChart({ data = [], currency = 'ZAR' }) {
+  const { t, money, short } = useFormat(currency)
+  if (!data.length) return <p style={ui.muted}>{t('common.no_data')}</p>
+  const top = [...data].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 8)
   return (
-    <ResponsiveContainer width="100%" height={300}>
-      <PieChart>
-        <Pie data={data} cx="50%" cy="50%" outerRadius={100} fill="#8884d8" dataKey="value" label>
-          {data.map((entry, index) => (
-            <Cell key={index} fill={COLORS[index % COLORS.length]} />
-          ))}
-        </Pie>
-        <Tooltip />
-        <Legend />
-      </PieChart>
-    </ResponsiveContainer>
-  );
-}
-
-export function CashFlowBarChart({ data }) {
-  if (!data || data.length === 0)
-    return <p style={{ color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>No data available yet</p>;
-  return (
-    <ResponsiveContainer width="100%" height={300}>
-      <BarChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-        <XAxis dataKey="month" stroke="#fff" />
-        <YAxis stroke="#fff" />
-        <Tooltip content={<CustomTooltip />} />
-        <Legend />
-        <Bar dataKey="inflow" fill="#22c55e" />
-        <Bar dataKey="outflow" fill="#ef4444" />
+    <ResponsiveContainer width="100%" height={Math.max(160, top.length * 44)}>
+      <BarChart data={top} layout="vertical" margin={{ right: 48 }}>
+        <XAxis type="number" hide />
+        <YAxis type="category" dataKey="label" width={100} {...axis} />
+        <Tooltip formatter={money} contentStyle={tooltip} />
+        <Bar dataKey="value" name={t('common.amount')} fill={SERIES[1]}>
+          <LabelList dataKey="value" position="right" formatter={short} fill="var(--fg)" fontSize={12} />
+        </Bar>
       </BarChart>
     </ResponsiveContainer>
-  );
-}
-
-export function MiniLineChart({ data, color = '#c026d3' }) {
-  return (
-    <ResponsiveContainer width="100%" height={60}>
-      <LineChart data={data}>
-        <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} />
-      </LineChart>
-    </ResponsiveContainer>
-  );
+  )
 }
