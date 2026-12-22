@@ -1,102 +1,94 @@
-import React, { useState, useEffect } from 'react';
-import {
-  db, collection, onSnapshot, query, orderBy, limit, where,
-} from '../firebase';
-import { useAuth } from '../context/AuthContext';
-import { FiShield, FiSearch, FiDownload, FiTrash2 } from 'react-icons/fi';
-import { toast } from 'react-hot-toast';
+// src/components/AuditLog.jsx (Phase 13, ONCE)
+// A reusable audit list: who did what and when. It only shows what it is given; the page does the loading.
+//   <AuditLog entries={rows} hasMore loadingMore={false} onLoadMore={fn} />
+import React from 'react'
+import { useI18n } from '../i18n'
+import Button from './shared/Button'
+import Card from './shared/Card'
+import EmptyState from './shared/EmptyState'
+import { ui } from '../styles/ui'
 
-const pageWrapper = {
-  background: 'linear-gradient(135deg, #0f0a1a 0%, #1a0f2e 50%, #2d1b4e 100%)',
-  minHeight: '100vh', display: 'flex',
-};
-const mainContent = { marginLeft: 260, paddingTop: 80, padding: '80px 24px 40px', flex: 1 };
-const mobileMain = { ...mainContent, marginLeft: 0 };
-const card = {
-  background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(20px)',
-  border: '1px solid rgba(255,255,255,0.15)', borderRadius: 16, padding: 20, color: '#fff',
-};
+export function actionLabel(t, action) {
+  const key = `proposals.action_${String(action || '').replace(/\./g, '_')}`
+  const text = t(key)
+  return text === key ? String(action || '') : text
+}
 
-export default function AuditLog() {
-  const { currentUser } = useAuth();
-  const [logs, setLogs] = useState([]);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(0);
-  const perPage = 20;
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+// Quotes every cell, and stops spreadsheet programs from running a cell as a formula
+export function csvCell(value) {
+  let s = value === null || value === undefined ? '' : String(value)
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  return `"${s.replace(/"/g, '""')}"`
+}
 
-  useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+export function toCsv(t, entries) {
+  const head = ['audit_col_when', 'audit_col_who', 'audit_col_action', 'audit_col_record', 'audit_col_details'].map((k) => t(`proposals.${k}`))
+  const rows = entries.map((e) => [
+    e.created_at,
+    e.actorName || e.actor_id || t('proposals.audit_system'),
+    actionLabel(t, e.action),
+    [e.entity, e.entity_id].filter(Boolean).join(' '),
+    e.detail ? JSON.stringify(e.detail) : '',
+  ])
+  return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')
+}
 
-  useEffect(() => {
-    const q = query(collection(db, 'auditLogs'), orderBy('timestamp', 'desc'), limit(200));
-    const unsub = onSnapshot(q, snap => setLogs(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
-    return () => unsub();
-  }, []);
+function download(text) {
+  const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `acciox-audit-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
-  const filtered = logs.filter(log => {
-    const s = search.toLowerCase();
-    return (log.action || '').toLowerCase().includes(s) || (log.performedBy || '').toLowerCase().includes(s);
-  });
-  const paginated = filtered.slice(page * perPage, (page + 1) * perPage);
-  const totalPages = Math.ceil(filtered.length / perPage);
-
-  const actionColors = {
-    ADD: '#22c55e', DELETE: '#ef4444', VERIFY: '#3b82f6', APPROVE: '#22c55e', REJECT: '#ef4444', LOGIN: '#888',
-  };
-
-  const exportCSV = () => {
-    const rows = [['Action','Performed By','Company','Timestamp']];
-    logs.forEach(l => rows.push([l.action, l.performedBy, l.companyName, l.timestamp?.toDate?.().toISOString() || '']));
-    const csv = rows.map(r => r.join(',')).join('\n');
-    const blob = new Blob([csv], {type:'text/csv'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'audit-log.csv'; a.click();
-  };
+export default function AuditLog({ entries = [], hasMore = false, onLoadMore, loadingMore = false }) {
+  const { t, lang } = useI18n()
+  const when = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
 
   return (
-    <>
-      <Navbar />
-      <div style={pageWrapper}>
-        <Sidebar />
-        <main style={isMobile ? mobileMain : mainContent}>
-          <h1 style={{ color: '#fff', display: 'flex', alignItems: 'center', gap: 10, marginBottom: 24 }}>
-            <FiShield color="#c026d3" /> Audit Log
-          </h1>
-          <div style={{ display: 'flex', gap: 12, marginBottom: 24, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.07)', borderRadius: 12, padding: '0 14px', flex: 1, minWidth: 200 }}>
-              <FiSearch color="rgba(255,255,255,0.5)" />
-              <input placeholder="Search logs..." value={search} onChange={e => setSearch(e.target.value)} style={{ background: 'transparent', border: 'none', color: '#fff', padding: '12px 8px', outline: 'none', width: '100%' }} />
-            </div>
-            <button onClick={exportCSV} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 12, color: '#fff', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}><FiDownload /> Export CSV</button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+      {entries.length === 0 ? (
+        <EmptyState icon="audit-log" title={t('proposals.audit_empty')} />
+      ) : (
+        <>
+          <div>
+            <Button variant="ghost" onClick={() => download(toCsv(t, entries))}>
+              {t('proposals.audit_export')}
+            </Button>
           </div>
-          {paginated.map(log => (
-            <div key={log.id} style={{ ...card, marginBottom: 12, borderLeft: `4px solid ${actionColors[log.action?.split('_')[0]] || '#888'}` }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <strong>{log.action}</strong> — <span>{log.companyName || 'N/A'}</span>
-                </div>
-                <span style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)' }}>
-                  {log.timestamp ? new Date(log.timestamp.seconds * 1000).toLocaleString() : ''}
-                </span>
-              </div>
-              <div style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.7)', marginTop: 4 }}>
-                Performed by: {log.performedBy} • IP: {log.ip || '—'}
-              </div>
-            </div>
-          ))}
-          {totalPages > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 20 }}>
-              <button onClick={() => setPage(p => Math.max(0, p-1))} disabled={page===0} style={{ background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, color: '#fff', padding: '8px 16px', cursor: 'pointer' }}>Prev</button>
-              <span style={{ color: '#fff' }}>{page+1} / {totalPages}</span>
-              <button onClick={() => setPage(p => Math.min(totalPages-1, p+1))} disabled={page>=totalPages-1} style={{ background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, color: '#fff', padding: '8px 16px', cursor: 'pointer' }}>Next</button>
-            </div>
-          )}
-        </main>
-      </div>
-    </>
-  );
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+            {entries.map((e) => (
+              <li key={e.id}>
+                <Card padding="sm">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                    <strong>{actionLabel(t, e.action)}</strong>
+                    <time dateTime={e.created_at} style={ui.muted}>{e.created_at ? when.format(new Date(e.created_at)) : ''}</time>
+                  </div>
+                  <div style={{ ...ui.muted, overflowWrap: 'anywhere' }}>
+                    {[e.actorName || (e.actor_id ? t('proposals.audit_unknown') : t('proposals.audit_system')), e.entity].filter(Boolean).join(' · ')}
+                  </div>
+                  {(e.entity_id || e.detail) && (
+                    <details>
+                      <summary style={{ ...ui.muted, cursor: 'pointer' }}>{t('proposals.details')}</summary>
+                      <pre style={{ margin: 'var(--sp-2) 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 'var(--fs-xs)' }}>
+                        {[e.entity_id, e.detail ? JSON.stringify(e.detail, null, 2) : ''].filter(Boolean).join('\n')}
+                      </pre>
+                    </details>
+                  )}
+                </Card>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {hasMore && onLoadMore && (
+        <div>
+          <Button loading={loadingMore} onClick={onLoadMore}>{t('proposals.audit_load_more')}</Button>
+        </div>
+      )}
+    </div>
+  )
 }
